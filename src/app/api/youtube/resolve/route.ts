@@ -10,7 +10,11 @@ import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import { getValidYouTubeSession } from "@/lib/oauth";
-import { searchYouTubeTrack, YouTubeApiError } from "@/lib/youtube";
+import {
+  isCachedMatchDoubtful,
+  searchYouTubeTrack,
+  YouTubeApiError,
+} from "@/lib/youtube";
 import {
   lookupCachedYouTubeMatch,
   saveCachedYouTubeBatch,
@@ -83,7 +87,8 @@ export async function PATCH(request: NextRequest) {
       await saveCachedYouTubeMatch(track, {
         videoId,
         candidateVideoIds: mergedCandidates,
-        title: existing?.title || track.title,
+        // 예전 영상의 제목을 남기면 같은 곡이 나올 때마다 "곡명 확인 필요"가 다시 뜬다.
+        title: track.title,
       });
     }
 
@@ -121,6 +126,7 @@ export async function POST(request: NextRequest) {
         youtubeCandidateIds: string[];
         youtubeUrl: string;
         youtubeMusicUrl: string;
+        needsCheck?: boolean;
       }
     > = {};
 
@@ -139,6 +145,7 @@ export async function POST(request: NextRequest) {
             youtubeCandidateIds: cached.candidateVideoIds,
             youtubeUrl: `https://www.youtube.com/watch?v=${cached.videoId}`,
             youtubeMusicUrl: `https://music.youtube.com/watch?v=${cached.videoId}`,
+            needsCheck: isCachedMatchDoubtful(cached, track) || undefined,
           };
         } else {
           cacheMissTracks.push(track);
@@ -170,7 +177,7 @@ export async function POST(request: NextRequest) {
 
     const newlyFound: Array<{
       track: (typeof parsed.data.tracks)[number];
-      match: { videoId: string; candidateVideoIds: string[]; title: string };
+      match: NonNullable<Awaited<ReturnType<typeof searchYouTubeTrack>>>;
     }> = [];
 
     await Promise.all(

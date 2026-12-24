@@ -383,6 +383,12 @@ async function queryYouTubeSearch(
           : "YouTube API 일일 할당량이 초과되었거나 권한이 없습니다."
       );
     }
+    if (options.throwOnError) {
+      throw new YouTubeApiError(
+        res.status,
+        `YouTube 검색이 실패했습니다 (${res.status}). 잠시 뒤 다시 시도해 주세요.`
+      );
+    }
     return [];
   }
   const data = (await res.json()) as { items?: YouTubeSearchItem[] };
@@ -447,6 +453,14 @@ export function mentionsTrack(
     .some((name) => name.length > 0 && haystack.includes(name));
 }
 
+/** 캐시에 저장된 영상이 이 곡과 무관해 보이는지. 새로 검색할 때와 같은 기준이다. */
+export function isCachedMatchDoubtful(
+  cached: { title: string; channelTitle?: string },
+  track: Parameters<typeof mentionsTrack>[1]
+): boolean {
+  return !mentionsTrack(`${cached.title} ${cached.channelTitle ?? ""}`, track);
+}
+
 export type YouTubeSearchableTrack = Pick<
   PlaylistTrack,
   | "title"
@@ -488,6 +502,7 @@ export async function searchYouTubeTrack(
 ): Promise<{
   videoId: string;
   title: string;
+  channelTitle: string;
   candidateVideoIds: string[];
 } | null> {
   const excluded = new Set(options?.excludeVideoIds ?? []);
@@ -576,13 +591,21 @@ export async function searchYouTubeTrack(
     .map(normalizeMatchText)
     .filter((a) => a.length >= 2);
 
+  let searchError: unknown = null;
   for (const step of searchSteps) {
-    const items = await queryYouTubeSearch(step.query, auth, {
-      musicOnly: step.musicOnly,
-      embeddableOnly: step.useEmbedFilter,
-      maxResults: 15,
-      throwOnError: options?.throwOnError,
-    });
+    let items: YouTubeSearchItem[];
+    try {
+      items = await queryYouTubeSearch(step.query, auth, {
+        musicOnly: step.musicOnly,
+        embeddableOnly: step.useEmbedFilter,
+        maxResults: 15,
+        throwOnError: options?.throwOnError,
+      });
+    } catch (err) {
+      // 앞 단계에서 찾은 후보가 있으면 그것으로 고르고, 없을 때만 실패로 알린다.
+      searchError = err;
+      break;
+    }
 
     const newIds: string[] = [];
     items.forEach((item, rankIndex) => {
@@ -657,6 +680,7 @@ export async function searchYouTubeTrack(
   });
 
   if (allCandidates.length === 0) {
+    if (searchError) throw searchError;
     return null;
   }
 
@@ -726,6 +750,7 @@ export async function searchYouTubeTrack(
   return {
     videoId: best.videoId,
     title: best.title,
+    channelTitle: best.channelTitle,
     candidateVideoIds: topCandidates.map((c) => c.videoId),
   };
 }
@@ -795,7 +820,7 @@ export async function enrichTracksWithYouTube(
           ...track,
           youtubeVideoId: cached.videoId,
           youtubeCandidateIds: cached.candidateVideoIds,
-          needsCheck: mentionsTrack(cached.title, track) ? undefined : true,
+          needsCheck: isCachedMatchDoubtful(cached, track) || undefined,
           youtubeUrl: `https://www.youtube.com/watch?v=${cached.videoId}`,
           youtubeMusicUrl: `https://music.youtube.com/watch?v=${cached.videoId}`,
         };
@@ -828,7 +853,12 @@ export async function enrichTracksWithYouTube(
 
   const toSaveToCache: Array<{
     track: PlaylistTrack;
-    match: { videoId: string; candidateVideoIds?: string[]; title?: string };
+    match: {
+      videoId: string;
+      candidateVideoIds?: string[];
+      title?: string;
+      channelTitle?: string;
+    };
   }> = [];
 
   const afterKnown = afterCache.map((track, idx) => {
@@ -870,11 +900,19 @@ export async function enrichTracksWithYouTube(
         return track;
       }
 
-      const match = await searchYouTubeTrack(track, auth, {
-        embeddableOnly: true,
-        maxStepCount: 2,
-        stopAtGoodCount: 1,
-      });
+      let match: Awaited<ReturnType<typeof searchYouTubeTrack>>;
+      try {
+        match = await searchYouTubeTrack(track, auth, {
+          embeddableOnly: true,
+          maxStepCount: 2,
+          stopAtGoodCount: 1,
+          throwOnError: true,
+        });
+      } catch (err) {
+        // 장애나 할당량 초과는 곡명이 틀렸다는 뜻이 아니다. 재생할 때 다시 찾는다.
+        if (err instanceof YouTubeApiError) return track;
+        throw err;
+      }
       if (!match) {
         return { ...track, needsCheck: true };
       }

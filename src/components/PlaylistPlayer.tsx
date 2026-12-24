@@ -24,6 +24,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { TrackVideoPatch } from "@/lib/playlist-utils";
 import type { PlaylistTrack } from "@/types/playlist";
 
 export type PlayerViewMode = "full" | "mini" | "panel";
@@ -142,13 +143,7 @@ interface PlaylistPlayerProps {
   onPlayingChange: (playing: boolean) => void;
   onToggleRepeatAll: () => void;
   onClosePlayer: () => void;
-  onTrackResolved: (
-    trackId: string,
-    patch: Pick<
-      PlaylistTrack,
-      "youtubeVideoId" | "youtubeCandidateIds" | "youtubeUrl" | "youtubeMusicUrl"
-    >
-  ) => void;
+  onTrackResolved: (trackId: string, patch: TrackVideoPatch) => void;
   onVideoConfirmed?: (trackTitle: string, videoId: string) => void;
   onOpenSetup: () => void;
 }
@@ -365,6 +360,7 @@ export function PlaylistPlayer({
             youtubeCandidateIds?: string[];
             youtubeUrl: string;
             youtubeMusicUrl: string;
+            needsCheck?: boolean;
           }
         >;
         error?: string;
@@ -429,6 +425,8 @@ export function PlaylistPlayer({
           youtubeCandidateIds: cur.youtubeCandidateIds,
           youtubeUrl: `https://www.youtube.com/watch?v=${nextLocalCandidate}`,
           youtubeMusicUrl: `https://music.youtube.com/watch?v=${nextLocalCandidate}`,
+          // 재생이 막혀 자동으로 바꾼 것이지 곡명을 확인한 것은 아니다.
+          needsCheck: cur.needsCheck,
         });
         return;
       }
@@ -450,6 +448,7 @@ export function PlaylistPlayer({
               youtubeCandidateIds: found.youtubeCandidateIds,
               youtubeUrl: found.youtubeUrl,
               youtubeMusicUrl: found.youtubeMusicUrl,
+              needsCheck: found.needsCheck,
             });
             setNotice(null);
             return;
@@ -504,9 +503,11 @@ export function PlaylistPlayer({
             youtubeCandidateIds: found.youtubeCandidateIds,
             youtubeUrl: found.youtubeUrl,
             youtubeMusicUrl: found.youtubeMusicUrl,
+            needsCheck: found.needsCheck,
           });
           setNotice(null);
         } else {
+          onTrackResolvedRef.current(currentTrack.id, { needsCheck: true });
           setNotice(
             `"${currentTrack.title}" 영상을 찾지 못했습니다. 곡명이 정확한지 확인해 주세요.`
           );
@@ -550,7 +551,10 @@ export function PlaylistPlayer({
               youtubeCandidateIds: found.youtubeCandidateIds,
               youtubeUrl: found.youtubeUrl,
               youtubeMusicUrl: found.youtubeMusicUrl,
+              needsCheck: found.needsCheck,
             });
+          } else {
+            onTrackResolvedRef.current(nextTrack.id, { needsCheck: true });
           }
         })
         .catch(() => {

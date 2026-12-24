@@ -22,6 +22,7 @@ import { UndoToast, type ToastState } from "@/components/UndoToast";
 import { WelcomeIntro } from "@/components/WelcomeIntro";
 import { WorkspaceSkeleton } from "@/components/WorkspaceSkeleton";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { applyVideoPatch, type TrackVideoPatch } from "@/lib/playlist-utils";
 import { isTypingEvent, shouldIgnoreShortcut } from "@/lib/shortcuts";
 import type {
   AuthStatus,
@@ -398,29 +399,9 @@ export default function HomePage() {
     if (stopPlaying) setIsPlaying(false);
   };
 
-  const handleTrackResolved = (
-    trackId: string,
-    patch: Pick<
-      PlaylistTrack,
-      | "youtubeVideoId"
-      | "youtubeCandidateIds"
-      | "youtubeUrl"
-      | "youtubeMusicUrl"
-    >
-  ) => {
-    const patchTrack = (t: PlaylistTrack): PlaylistTrack => {
-      if (t.id !== trackId) return t;
-      const fallbackCover =
-        !t.coverImage && patch.youtubeVideoId && t.scene && t.scene !== "anime"
-          ? `https://i.ytimg.com/vi/${patch.youtubeVideoId}/hqdefault.jpg`
-          : t.coverImage;
-      return {
-        ...t,
-        ...patch,
-        needsCheck: undefined,
-        coverImage: fallbackCover,
-      };
-    };
+  const handleTrackResolved = (trackId: string, patch: TrackVideoPatch) => {
+    const patchTrack = (t: PlaylistTrack): PlaylistTrack =>
+      t.id === trackId ? applyVideoPatch(t, patch) : t;
 
     setQueueTracks((prev) => prev.map(patchTrack));
     setPlayingPlaylistSnapshot((prev) =>

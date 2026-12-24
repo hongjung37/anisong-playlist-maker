@@ -43,6 +43,41 @@ export function shuffleTracks(
   return pinnedIndex >= 0 ? [tracks[pinnedIndex], ...pool] : pool;
 }
 
+/** 재생 영상이 정해졌거나, 찾지 못했다는 결과. */
+export type TrackVideoPatch = Partial<
+  Pick<
+    PlaylistTrack,
+    | "youtubeVideoId"
+    | "youtubeCandidateIds"
+    | "youtubeUrl"
+    | "youtubeMusicUrl"
+    | "needsCheck"
+  >
+>;
+
+/**
+ * 영상 조회 결과를 곡에 반영한다. "곡명 확인 필요"는 결과가 그렇다고 할 때만 남고,
+ * 맞는 영상을 찾았거나 사용자가 직접 골랐으면 사라진다.
+ */
+export function applyVideoPatch(
+  track: PlaylistTrack,
+  patch: TrackVideoPatch
+): PlaylistTrack {
+  const fallbackCover =
+    !track.coverImage &&
+    patch.youtubeVideoId &&
+    track.scene &&
+    track.scene !== "anime"
+      ? `https://i.ytimg.com/vi/${patch.youtubeVideoId}/hqdefault.jpg`
+      : track.coverImage;
+  return {
+    ...track,
+    ...patch,
+    needsCheck: patch.needsCheck || undefined,
+    coverImage: fallbackCover,
+  };
+}
+
 /**
  * Filters tracks when `onlyUnknown` is enabled, keeping original 0-based indices for actions.
  */

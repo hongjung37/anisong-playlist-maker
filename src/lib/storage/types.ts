@@ -39,6 +39,8 @@ export interface YouTubeCacheEntry {
   videoId: string;
   candidateVideoIds: string[];
   title: string;
+  /** 영상을 올린 채널. 검색으로 찾은 항목에만 있다. */
+  channelTitle?: string;
   artist: string;
   updatedAt: string;
   isUserKnown?: boolean;

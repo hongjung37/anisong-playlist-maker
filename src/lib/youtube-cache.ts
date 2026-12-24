@@ -73,6 +73,7 @@ export async function lookupCachedYouTubeMatch(
 ): Promise<{
   videoId: string;
   title: string;
+  channelTitle?: string;
   candidateVideoIds: string[];
 } | null> {
   const keys = buildTrackCacheKeys(track);
@@ -93,6 +94,7 @@ export async function lookupCachedYouTubeMatch(
       return {
         videoId: pool[0],
         title: entry.title || track.title,
+        channelTitle: entry.channelTitle,
         candidateVideoIds: pool,
       };
     }
@@ -122,9 +124,16 @@ export async function getUserKnownTrackKeys(
   return keys;
 }
 
+interface CacheableMatch {
+  videoId: string;
+  candidateVideoIds?: string[];
+  title?: string;
+  channelTitle?: string;
+}
+
 export async function saveCachedYouTubeMatch(
   track: CacheableTrack,
-  match: { videoId: string; candidateVideoIds?: string[]; title?: string },
+  match: CacheableMatch,
   options?: { isUserKnown?: boolean; accountKey?: string }
 ): Promise<void> {
   await saveCachedYouTubeBatch(
@@ -136,7 +145,7 @@ export async function saveCachedYouTubeMatch(
 export async function saveCachedYouTubeBatch(
   items: Array<{
     track: CacheableTrack;
-    match: { videoId: string; candidateVideoIds?: string[]; title?: string };
+    match: CacheableMatch;
     isUserKnown?: boolean;
   }>,
   options?: { preserveExistingPrimary?: boolean; accountKey?: string }
@@ -193,6 +202,10 @@ export async function saveCachedYouTubeBatch(
           }
         }
 
+        const channelTitle =
+          options?.preserveExistingPrimary && existing?.title
+            ? existing.channelTitle
+            : match.channelTitle;
         const entry: YouTubeCacheEntry = {
           videoId: mergedIds[0],
           candidateVideoIds: mergedIds,
@@ -200,6 +213,7 @@ export async function saveCachedYouTubeBatch(
             options?.preserveExistingPrimary && existing?.title
               ? existing.title
               : match.title || track.title,
+          ...(channelTitle ? { channelTitle } : {}),
           artist:
             options?.preserveExistingPrimary && existing?.artist
               ? existing.artist
