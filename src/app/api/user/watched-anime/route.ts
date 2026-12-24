@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { resolveUserAccountKey } from "@/lib/profile-store";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import {
   addWatchedAnime,
   readWatchedAnime,
@@ -18,20 +22,21 @@ const AddWatchedSchema = z.object({
 export async function GET(request: NextRequest) {
   try {
     void request.nextUrl;
-    const items = await readWatchedAnime();
+    const items = await readWatchedAnime(await resolveUserAccountKey());
     return NextResponse.json({ items });
   } catch (err) {
-    console.error("[GET /api/user/watched-anime] Error:", err);
-    return NextResponse.json(
-      { error: "본 작품 목록을 불러오지 못했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "GET /api/user/watched-anime",
+      "본 작품 목록을 불러오지 못했습니다."
     );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "write");
+    const body = await readJsonBody(request);
     const parsed = AddWatchedSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -40,23 +45,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const items = await addWatchedAnime({
-      ...parsed.data,
-      source: "manual",
-    });
+    const items = await addWatchedAnime(
+      { ...parsed.data, source: "manual" },
+      await resolveUserAccountKey()
+    );
 
     return NextResponse.json({ items });
   } catch (err) {
-    console.error("[POST /api/user/watched-anime] Error:", err);
-    return NextResponse.json(
-      { error: "본 작품을 저장하는 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "POST /api/user/watched-anime",
+      "본 작품을 저장하는 중 오류가 발생했습니다."
     );
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
+    enforceRateLimit(request.headers, "write");
     const id = (request.nextUrl.searchParams.get("id") ?? "").trim();
     if (!id) {
       return NextResponse.json(
@@ -65,13 +71,13 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const items = await removeWatchedAnime(id);
+    const items = await removeWatchedAnime(id, await resolveUserAccountKey());
     return NextResponse.json({ items });
   } catch (err) {
-    console.error("[DELETE /api/user/watched-anime] Error:", err);
-    return NextResponse.json(
-      { error: "본 작품을 삭제하는 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "DELETE /api/user/watched-anime",
+      "본 작품을 삭제하는 중 오류가 발생했습니다."
     );
   }
 }

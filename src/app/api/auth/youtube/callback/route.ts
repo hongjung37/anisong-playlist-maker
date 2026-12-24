@@ -5,6 +5,7 @@ import {
   writeSessionCookie,
   YOUTUBE_COOKIE_NAME,
 } from "@/lib/oauth";
+import { fetchExternal } from "@/lib/server/http";
 
 export async function GET(request: NextRequest) {
   const origin = getAppOrigin(request);
@@ -26,12 +27,14 @@ export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    return NextResponse.redirect(`${origin}/?auth_error=youtube_not_configured`);
+    return NextResponse.redirect(
+      `${origin}/?auth_error=youtube_not_configured`
+    );
   }
 
   const redirectUri = `${statePayload.origin || origin}/api/auth/youtube/callback`;
 
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+  const tokenRes = await fetchExternal("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -43,7 +46,7 @@ export async function GET(request: NextRequest) {
     }),
   });
 
-  if (!tokenRes.ok) {
+  if (!tokenRes?.ok) {
     return NextResponse.redirect(`${origin}/?auth_error=youtube_token_failed`);
   }
 
@@ -56,13 +59,13 @@ export async function GET(request: NextRequest) {
   let channelName = "YouTube 계정";
   let accountId: string | undefined;
   try {
-    const channelRes = await fetch(
+    const channelRes = await fetchExternal(
       "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
       {
         headers: { Authorization: `Bearer ${tokens.access_token}` },
       }
     );
-    if (channelRes.ok) {
+    if (channelRes?.ok) {
       const channelData = (await channelRes.json()) as {
         items?: Array<{ id?: string; snippet?: { title?: string } }>;
       };

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { fetchAniListUserList } from "@/lib/anilist";
 import {
   resolveUserAccountKey,
@@ -24,6 +26,16 @@ export async function GET(request: NextRequest) {
       : statusParam === "CURRENT"
         ? ["CURRENT", "REPEATING"]
         : ["CURRENT", "COMPLETED", "REPEATING", "PAUSED"];
+
+  try {
+    enforceRateLimit(request.headers, "search");
+  } catch (err) {
+    return apiErrorResponse(
+      err,
+      "GET /api/anilist/user",
+      "요청에 실패했습니다."
+    );
+  }
 
   const result = await fetchAniListUserList(username, statuses);
 

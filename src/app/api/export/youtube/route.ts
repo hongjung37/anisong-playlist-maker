@@ -1,15 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  MAX_EXPORT_TRACKS,
+  MAX_SETLIST_TRACKS,
+  PlaylistTrackSchema,
+} from "@/lib/schemas";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import { resolveUserAccountKey } from "@/lib/profile-store";
 import { createYouTubePlaylist } from "@/lib/youtube";
-import type { PlaylistExportResponse, PlaylistTrack } from "@/types/playlist";
+import type { PlaylistExportResponse } from "@/types/playlist";
 
 const ExportSchema = z.object({
   title: z.string().min(1).max(150),
   description: z.string().max(4900).optional().default(""),
   privacyStatus: z.enum(["private", "unlisted", "public"]).default("private"),
-  tracks: z.array(z.any()).min(1).max(50),
+  tracks: z.array(PlaylistTrackSchema).min(1).max(MAX_SETLIST_TRACKS),
 });
 
 export async function POST(request: NextRequest) {
@@ -22,11 +30,20 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "export");
+    const body = await readJsonBody(request);
     const parsed = ExportSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "내보내기 요청 데이터가 올바르지 않습니다." },
+        { status: 400 }
+      );
+    }
+    if (parsed.data.tracks.length > MAX_EXPORT_TRACKS) {
+      return NextResponse.json(
+        {
+          error: `한 번에 ${MAX_EXPORT_TRACKS}곡까지 저장할 수 있습니다. 지금 셋리는 ${parsed.data.tracks.length}곡입니다.`,
+        },
         { status: 400 }
       );
     }
@@ -37,11 +54,13 @@ export async function POST(request: NextRequest) {
       title: parsed.data.title,
       description: parsed.data.description,
       privacyStatus: parsed.data.privacyStatus,
-      tracks: parsed.data.tracks as PlaylistTrack[],
+      tracks: parsed.data.tracks,
       accountKey,
     });
 
-    const addedCount = result.results.filter((r) => r.status === "added").length;
+    const addedCount = result.results.filter(
+      (r) => r.status === "added"
+    ).length;
     const response: PlaylistExportResponse = {
       platform: "youtube",
       playlistId: result.playlistId,
@@ -54,9 +73,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(response);
   } catch (err) {
-    console.error("[POST /api/export/youtube] Error:", err);
-    const message =
-      err instanceof Error ? err.message : "YouTube 플레이리스트 내보내기에 실패했습니다.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "POST /api/export/youtube",
+      "YouTube 플레이리스트 내보내기에 실패했습니다."
+    );
   }
 }

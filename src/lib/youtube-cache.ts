@@ -1,35 +1,13 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { getRepositories, SINGLETON_KEY } from "@/lib/storage";
+import type {
+  YouTubeCacheDocument,
+  YouTubeCacheEntry,
+} from "@/lib/storage/types";
 import type { PlaylistTrack } from "@/types/playlist";
 
-function getCacheDir(): string {
-  return path.join(process.cwd(), ".data");
-}
+export type { YouTubeCacheEntry } from "@/lib/storage/types";
 
-function getCachePath(): string {
-  return path.join(getCacheDir(), "youtube-cache.json");
-}
-
-export interface YouTubeCacheEntry {
-  videoId: string;
-  candidateVideoIds: string[];
-  title: string;
-  artist: string;
-  updatedAt: string;
-  isUserKnown?: boolean;
-  knownByAccounts?: string[];
-}
-
-interface YouTubeCacheFile {
-  version: 1;
-  entries: Record<string, YouTubeCacheEntry>;
-}
-
-export type CacheableTrack = Pick<
-  PlaylistTrack,
-  "title" | "artist"
-> & {
+export type CacheableTrack = Pick<PlaylistTrack, "title" | "artist"> & {
   titleRomaji?: string;
   artistRomaji?: string;
 };
@@ -37,7 +15,10 @@ export type CacheableTrack = Pick<
 export function normalizeCacheToken(str: string): string {
   return str
     .toLowerCase()
-    .replace(/[\s\-_'"`~!@#$%^&*+=[\]{}();:,.<>?/\\|！？・〜～『』「」【】（）()]/g, "");
+    .replace(
+      /[\s\-_'"`~!@#$%^&*+=[\]{}();:,.<>?/\\|！？・〜～『』「」【】（）()]/g,
+      ""
+    );
 }
 
 export function buildTrackCacheKeys(track: CacheableTrack): string[] {
@@ -58,39 +39,32 @@ export function buildTrackCacheKeys(track: CacheableTrack): string[] {
   return keys;
 }
 
-let cacheWriteChain: Promise<unknown> = Promise.resolve();
+function normalizeCache(
+  stored: Partial<YouTubeCacheDocument> | null
+): YouTubeCacheDocument {
+  return {
+    version: 1,
+    entries:
+      stored?.entries && typeof stored.entries === "object"
+        ? stored.entries
+        : {},
+  };
+}
 
-function enqueueCacheMutation<T>(fn: () => Promise<T>): Promise<T> {
-  const next = cacheWriteChain.then(fn, fn);
-  cacheWriteChain = next.then(
-    () => undefined,
-    () => undefined
+async function readCache(): Promise<YouTubeCacheDocument> {
+  return normalizeCache(
+    await getRepositories().youtubeCache.get(SINGLETON_KEY)
   );
-  return next;
 }
 
-async function readCacheFile(): Promise<YouTubeCacheFile> {
-  try {
-    const raw = await fs.readFile(getCachePath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<YouTubeCacheFile>;
-    if (parsed && typeof parsed.entries === "object" && parsed.entries) {
-      return {
-        version: 1,
-        entries: parsed.entries as Record<string, YouTubeCacheEntry>,
-      };
-    }
-  } catch {
-    // Cache file doesn't exist yet
-  }
-  return { version: 1, entries: {} };
-}
-
-async function writeCacheFile(cache: YouTubeCacheFile): Promise<void> {
-  await fs.mkdir(getCacheDir(), { recursive: true });
-  const cachePath = getCachePath();
-  const tmpPath = `${cachePath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  await fs.writeFile(tmpPath, JSON.stringify(cache, null, 2), "utf8");
-  await fs.rename(tmpPath, cachePath);
+/** mutator가 false를 반환하면 바뀐 것이 없다고 보고 파일을 쓰지 않는다. */
+async function mutateCache(
+  mutator: (cache: YouTubeCacheDocument) => boolean
+): Promise<void> {
+  await getRepositories().youtubeCache.update(SINGLETON_KEY, (stored) => {
+    const cache = normalizeCache(stored);
+    return mutator(cache) ? cache : null;
+  });
 }
 
 export async function lookupCachedYouTubeMatch(
@@ -104,7 +78,7 @@ export async function lookupCachedYouTubeMatch(
   const keys = buildTrackCacheKeys(track);
   if (keys.length === 0) return null;
 
-  const cache = await readCacheFile();
+  const cache = await readCache();
   const excluded = new Set(excludeVideoIds);
 
   for (const key of keys) {
@@ -130,7 +104,7 @@ export async function lookupCachedYouTubeMatch(
 export async function getUserKnownTrackKeys(
   accountKey?: string
 ): Promise<Set<string>> {
-  const cache = await readCacheFile();
+  const cache = await readCache();
   const keys = new Set<string>();
   for (const [key, entry] of Object.entries(cache.entries)) {
     if (accountKey) {
@@ -169,10 +143,9 @@ export async function saveCachedYouTubeBatch(
 ): Promise<number> {
   if (items.length === 0) return 0;
 
-  return enqueueCacheMutation(async () => {
-    const cache = await readCacheFile();
+  let updatedCount = 0;
+  await mutateCache((cache) => {
     const now = new Date().toISOString();
-    let updatedCount = 0;
 
     for (const { track, match, isUserKnown } of items) {
       const keys = buildTrackCacheKeys(track);
@@ -242,11 +215,9 @@ export async function saveCachedYouTubeBatch(
       updatedCount += 1;
     }
 
-    if (updatedCount > 0) {
-      await writeCacheFile(cache);
-    }
-    return updatedCount;
+    return updatedCount > 0;
   });
+  return updatedCount;
 }
 
 export async function markTrackKnownInCache(
@@ -258,8 +229,7 @@ export async function markTrackKnownInCache(
   const keys = buildTrackCacheKeys(track);
   if (keys.length === 0) return;
 
-  await enqueueCacheMutation(async () => {
-    const cache = await readCacheFile();
+  await mutateCache((cache) => {
     const now = new Date().toISOString();
     let changed = false;
 
@@ -293,8 +263,6 @@ export async function markTrackKnownInCache(
       }
     }
 
-    if (changed) {
-      await writeCacheFile(cache);
-    }
+    return changed;
   });
 }

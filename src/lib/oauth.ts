@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
+import { canIssueSessions } from "@/lib/server/deployment";
+import { fetchExternal } from "@/lib/server/http";
 
 export interface OAuthSession {
   accessToken: string;
@@ -34,6 +36,8 @@ export function encryptPayload(payload: object): string {
 }
 
 export function decryptPayload<T>(token: string): T | null {
+  // 약한 비밀값으로는 누구나 세션 쿠키를 만들어 남의 보관함을 열 수 있다.
+  if (!canIssueSessions()) return null;
   try {
     const key = getSecret();
     const buf = Buffer.from(token, "base64url");
@@ -141,7 +145,7 @@ export async function getValidYouTubeSession(): Promise<OAuthSession | null> {
     return null;
   }
 
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+  const res = await fetchExternal("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -152,8 +156,11 @@ export async function getValidYouTubeSession(): Promise<OAuthSession | null> {
     }),
   });
 
-  if (!res.ok) {
-    await clearSessionCookie(YOUTUBE_COOKIE_NAME);
+  if (!res?.ok) {
+    // 상대 서버의 일시 장애로 로그아웃시키지 않는다. 토큰이 거절됐을 때만 지운다.
+    if (res && (res.status === 400 || res.status === 401)) {
+      await clearSessionCookie(YOUTUBE_COOKIE_NAME);
+    }
     return null;
   }
 
@@ -190,7 +197,7 @@ export async function getValidSpotifySession(): Promise<OAuthSession | null> {
     `${process.env.SPOTIFY_CLIENT_ID}:${process.env.SPOTIFY_CLIENT_SECRET}`
   ).toString("base64");
 
-  const res = await fetch("https://accounts.spotify.com/api/token", {
+  const res = await fetchExternal("https://accounts.spotify.com/api/token", {
     method: "POST",
     headers: {
       Authorization: `Basic ${basic}`,
@@ -202,8 +209,11 @@ export async function getValidSpotifySession(): Promise<OAuthSession | null> {
     }),
   });
 
-  if (!res.ok) {
-    await clearSessionCookie(SPOTIFY_COOKIE_NAME);
+  if (!res?.ok) {
+    // 상대 서버의 일시 장애로 로그아웃시키지 않는다. 토큰이 거절됐을 때만 지운다.
+    if (res && (res.status === 400 || res.status === 401)) {
+      await clearSessionCookie(SPOTIFY_COOKIE_NAME);
+    }
     return null;
   }
 

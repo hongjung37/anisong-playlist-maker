@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  CustomPresetSchema,
+  GeneratedPlaylistSchema,
+  HistoryEntrySchema,
+  TasteProfileSchema,
+} from "@/lib/schemas";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
+import {
   hasOtherAccountFiles,
+  LOCAL_ACCOUNT_KEY,
   readUserData,
   removeUserPlaylistHistoryEntry,
   resolveUserAccountKey,
@@ -12,18 +22,12 @@ import {
   saveUserTasteProfile,
   toggleUserPlaylistHistoryPin,
 } from "@/lib/profile-store";
-import type {
-  CustomPreset,
-  GeneratedPlaylist,
-  PlaylistHistoryEntry,
-  TasteProfile,
-} from "@/types/playlist";
 
 const PutStateSchema = z.object({
-  tasteProfile: z.any().optional(),
-  lastPlaylist: z.any().optional(),
-  customPresets: z.any().optional(),
-  anilistUsername: z.string().nullable().optional(),
+  tasteProfile: TasteProfileSchema.nullable().optional(),
+  lastPlaylist: GeneratedPlaylistSchema.nullable().optional(),
+  customPresets: z.array(CustomPresetSchema).max(30).optional(),
+  anilistUsername: z.string().max(50).nullable().optional(),
 });
 
 const PatchStateSchema = z.discriminatedUnion("action", [
@@ -34,7 +38,7 @@ const PatchStateSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("restoreHistoryEntry"),
-    entry: z.any(),
+    entry: HistoryEntrySchema,
     index: z.number().int().min(0).optional(),
   }),
 ]);
@@ -44,7 +48,7 @@ export async function GET() {
     const accountKey = await resolveUserAccountKey();
     const data = await readUserData(accountKey);
     const hasOtherAccountData =
-      accountKey === "local_default"
+      accountKey === LOCAL_ACCOUNT_KEY
         ? await hasOtherAccountFiles(accountKey)
         : false;
     return NextResponse.json({
@@ -52,17 +56,18 @@ export async function GET() {
       ...(hasOtherAccountData ? { hasOtherAccountData: true } : {}),
     });
   } catch (err) {
-    console.error("[GET /api/user/state] Error:", err);
-    return NextResponse.json(
-      { error: "저장된 사용자 데이터를 불러오지 못했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "GET /api/user/state",
+      "저장된 사용자 데이터를 불러오지 못했습니다."
     );
   }
 }
 
 export async function PUT(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "write");
+    const body = await readJsonBody(request);
     const parsed = PutStateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -76,23 +81,21 @@ export async function PUT(request: NextRequest) {
 
     if (parsed.data.tasteProfile !== undefined) {
       updated = await saveUserTasteProfile(
-        parsed.data.tasteProfile as TasteProfile | null,
+        parsed.data.tasteProfile,
         accountKey
       );
     }
 
     if (parsed.data.lastPlaylist !== undefined) {
-      updated = await saveUserLastPlaylist(
-        parsed.data.lastPlaylist as GeneratedPlaylist | null,
-        { appendHistory: false, accountKey }
-      );
+      updated = await saveUserLastPlaylist(parsed.data.lastPlaylist, {
+        appendHistory: false,
+        accountKey,
+      });
     }
 
     if (parsed.data.customPresets !== undefined) {
       updated = await saveUserCustomPresets(
-        Array.isArray(parsed.data.customPresets)
-          ? (parsed.data.customPresets as CustomPreset[])
-          : [],
+        parsed.data.customPresets,
         accountKey
       );
     }
@@ -106,17 +109,18 @@ export async function PUT(request: NextRequest) {
 
     return NextResponse.json(updated);
   } catch (err) {
-    console.error("[PUT /api/user/state] Error:", err);
-    return NextResponse.json(
-      { error: "상태 저장 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "PUT /api/user/state",
+      "상태 저장 중 오류가 발생했습니다."
     );
   }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "write");
+    const body = await readJsonBody(request);
     const parsed = PatchStateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -136,33 +140,30 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (parsed.data.action === "restoreHistoryEntry") {
-      const entry = parsed.data.entry as PlaylistHistoryEntry | undefined;
-      if (!entry?.id || !entry.playlist?.tracks) {
-        return NextResponse.json(
-          { error: "복원할 셋리 데이터가 올바르지 않습니다." },
-          { status: 400 }
-        );
-      }
       const updated = await restoreUserPlaylistHistoryEntry(
-        entry,
+        parsed.data.entry,
         parsed.data.index,
         accountKey
       );
       return NextResponse.json(updated);
     }
 
-    return NextResponse.json({ error: "지원하지 않는 요청입니다." }, { status: 400 });
-  } catch (err) {
-    console.error("[PATCH /api/user/state] Error:", err);
     return NextResponse.json(
-      { error: "상태 업데이트 중 오류가 발생했습니다." },
-      { status: 500 }
+      { error: "지원하지 않는 요청입니다." },
+      { status: 400 }
+    );
+  } catch (err) {
+    return apiErrorResponse(
+      err,
+      "PATCH /api/user/state",
+      "상태 업데이트 중 오류가 발생했습니다."
     );
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
+    enforceRateLimit(request.headers, "write");
     const target = request.nextUrl.searchParams.get("target");
     const accountKey = await resolveUserAccountKey();
 
@@ -196,10 +197,10 @@ export async function DELETE(request: NextRequest) {
       { status: 400 }
     );
   } catch (err) {
-    console.error("[DELETE /api/user/state] Error:", err);
-    return NextResponse.json(
-      { error: "데이터 삭제 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "DELETE /api/user/state",
+      "데이터 삭제 중 오류가 발생했습니다."
     );
   }
 }

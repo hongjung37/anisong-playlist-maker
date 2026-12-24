@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { readJsonBody } from "@/lib/server/request";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import {
   fetchYouTubePlaylistTracks,
@@ -10,8 +12,8 @@ const FetchTracksSchema = z.object({
   sources: z
     .array(
       z.object({
-        id: z.string().min(1),
-        title: z.string().min(1),
+        id: z.string().min(1).max(200),
+        title: z.string().min(1).max(300),
       })
     )
     .min(1)
@@ -31,9 +33,11 @@ export async function GET() {
     const playlists = await listUserYouTubePlaylists(session.accessToken);
     return NextResponse.json({ playlists });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "YouTube 라이브러리 조회 실패";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "/api/youtube/library",
+      "YouTube 라이브러리를 불러오지 못했습니다."
+    );
   }
 }
 
@@ -47,7 +51,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
+    const body = await readJsonBody(request);
     const parsed = FetchTracksSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -64,8 +68,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "플레이리스트 트랙 추출 실패";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "/api/youtube/library",
+      "플레이리스트 곡을 불러오지 못했습니다."
+    );
   }
 }

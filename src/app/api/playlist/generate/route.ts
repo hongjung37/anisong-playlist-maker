@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  KnownTrackSchema,
+  SceneSchema,
+  TasteDnaSchema,
+  ThemeTypeSchema,
+} from "@/lib/schemas";
+import { apiErrorResponse, toPublicMessage } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import { enrichTracksWithAniList } from "@/lib/anilist";
 import { generatePlaylistWithGemini } from "@/lib/gemini-curator";
 import { getValidYouTubeSession } from "@/lib/oauth";
@@ -8,10 +17,7 @@ import {
   resolveUserAccountKey,
   saveUserLastPlaylist,
 } from "@/lib/profile-store";
-import {
-  enrichTracksWithYouTube,
-  getYouTubeThumbnailUrl,
-} from "@/lib/youtube";
+import { enrichTracksWithYouTube, getYouTubeThumbnailUrl } from "@/lib/youtube";
 import { getUserKnownTrackKeys } from "@/lib/youtube-cache";
 import { readWatchedAnime } from "@/lib/watched-anime-store";
 import type {
@@ -58,33 +64,15 @@ function collectExcludedRecentTracks(
 }
 
 const RequestSchema = z.object({
-  scenes: z
-    .array(z.enum(["anime", "vocaloid", "rhythm_doujin"]))
-    .min(1)
-    .optional()
-    .default(["anime"]),
+  scenes: z.array(SceneSchema).min(1).optional().default(["anime"]),
   vocaloidVocalMode: z
     .enum(["original_only", "allow_covers", "covers_focus"])
     .optional()
     .default("original_only"),
-  seeds: z.array(z.string()).default([]),
-  moods: z.array(z.string()).default([]),
-  genres: z.array(z.string()).default([]),
-  themeTypes: z
-    .array(
-      z.enum([
-        "OP",
-        "ED",
-        "OST",
-        "INSERT",
-        "CHARACTER",
-        "VOCALOID",
-        "UTAITE",
-        "RHYTHM",
-        "DOUJIN",
-      ])
-    )
-    .default(["OP", "ED", "INSERT"]),
+  seeds: z.array(z.string().max(200)).max(12).default([]),
+  moods: z.array(z.string().max(60)).max(20).default([]),
+  genres: z.array(z.string().max(60)).max(20).default([]),
+  themeTypes: z.array(ThemeTypeSchema).max(9).default(["OP", "ED", "INSERT"]),
   era: z.enum(["ALL", "2020s", "2010s", "2000s", "classic"]).default("ALL"),
   trackCount: z.number().int().min(5).max(25).default(12),
   prompt: z.string().max(600).optional().default(""),
@@ -109,32 +97,40 @@ const RequestSchema = z.object({
     .default("ignore"),
   tasteProfile: z
     .object({
-      dna: z.object({
-        summary: z.string(),
-        sonicTraits: z.array(z.string()),
-        favoriteArtists: z.array(z.string()),
-        eraPreference: z.string(),
-        recommendedSeeds: z.array(z.string()),
-      }),
-      knownTracks: z.array(
-        z.object({
-          rawTitle: z.string(),
-          channelTitle: z.string().optional(),
-          videoId: z.string().optional(),
-          sourceName: z.string(),
-        })
-      ),
+      dna: TasteDnaSchema,
+      knownTracks: z.array(KnownTrackSchema).max(1000),
     })
     .nullable()
     .optional(),
 });
 
+interface GenerateContext {
+  accountKey: string;
+  ytAuth: { accessToken?: string; apiKey?: string };
+}
+
+/**
+ * 세션 갱신과 방문자 쿠키 발급은 응답 헤더를 보내기 전에만 할 수 있다.
+ * 스트림 안에서 하면 만료된 토큰을 갱신하는 순간 생성이 실패한다.
+ */
+async function resolveGenerateContext(): Promise<GenerateContext> {
+  const accountKey = await resolveUserAccountKey();
+  const ytSession = await getValidYouTubeSession();
+  return {
+    accountKey,
+    ytAuth: ytSession
+      ? { accessToken: ytSession.accessToken }
+      : process.env.YOUTUBE_API_KEY
+        ? { apiKey: process.env.YOUTUBE_API_KEY }
+        : {},
+  };
+}
+
 async function runGeneratePipeline(
   input: z.infer<typeof RequestSchema>,
+  context: GenerateContext,
   emitProgress?: (progress: GenerationProgressState) => void
-): Promise<
-  GeneratedPlaylist & { playlistHistory: PlaylistHistoryEntry[] }
-> {
+): Promise<GeneratedPlaylist & { playlistHistory: PlaylistHistoryEntry[] }> {
   emitProgress?.({
     stage: "preparing",
     message: "취향 프로파일과 중복 제외 목록을 준비 중입니다",
@@ -142,7 +138,7 @@ async function runGeneratePipeline(
     percent: 12,
   });
 
-  const accountKey = await resolveUserAccountKey();
+  const { accountKey, ytAuth } = context;
   let effectiveTaste = input.tasteProfile;
   const stored = await readUserData(accountKey);
 
@@ -162,13 +158,12 @@ async function runGeneratePipeline(
   const effectivePopularity =
     input.popularityLevel ?? (input.includeHiddenGems ? 3 : 2);
 
-  const isAnimeOnly =
-    input.scenes.length === 1 && input.scenes[0] === "anime";
+  const isAnimeOnly = input.scenes.length === 1 && input.scenes[0] === "anime";
 
   const [userKnownKeys, watchedAnime] = await Promise.all([
     getUserKnownTrackKeys(accountKey),
     input.scenes.includes("anime") && input.watchedAnimeMode !== "ignore"
-      ? readWatchedAnime()
+      ? readWatchedAnime(accountKey)
       : Promise.resolve([]),
   ]);
   const manualKnownTracks = stored.manualKnownTracks ?? [];
@@ -207,13 +202,6 @@ async function runGeneratePipeline(
     detail: playlist.title,
     percent: 65,
   });
-
-  const ytSession = await getValidYouTubeSession();
-  const ytAuth = ytSession
-    ? { accessToken: ytSession.accessToken }
-    : process.env.YOUTUBE_API_KEY
-      ? { apiKey: process.env.YOUTUBE_API_KEY }
-      : {};
 
   const knownTracksForLookup = [
     ...(effectiveTaste?.knownTracks ?? stored.tasteProfile?.knownTracks ?? []),
@@ -254,7 +242,8 @@ async function runGeneratePipeline(
       youtubeCandidateIds:
         ytEnriched[idx]?.youtubeCandidateIds ?? track.youtubeCandidateIds,
       youtubeUrl: ytEnriched[idx]?.youtubeUrl ?? track.youtubeUrl,
-      youtubeMusicUrl: ytEnriched[idx]?.youtubeMusicUrl ?? track.youtubeMusicUrl,
+      youtubeMusicUrl:
+        ytEnriched[idx]?.youtubeMusicUrl ?? track.youtubeMusicUrl,
     };
   });
 
@@ -301,12 +290,13 @@ async function runGeneratePipeline(
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "generate");
+    const body = await readJsonBody(request);
     const parsed = RequestSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "요청 형식이 올바르지 않습니다.", details: parsed.error.flatten() },
+        { error: "요청 형식이 올바르지 않습니다." },
         { status: 400 }
       );
     }
@@ -315,22 +305,31 @@ export async function POST(request: NextRequest) {
       request.headers.get("accept")?.includes("application/x-ndjson") ||
       request.nextUrl.searchParams.get("stream") === "1";
 
+    const context = await resolveGenerateContext();
+
     if (!wantsStream) {
-      const result = await runGeneratePipeline(parsed.data);
+      const result = await runGeneratePipeline(parsed.data, context);
       return NextResponse.json(result);
     }
 
     const encoder = new TextEncoder();
+    // 탭을 닫아 연결이 끊겨도 생성은 끝까지 진행해 보관함에 저장한다.
+    let clientGone = false;
     const stream = new ReadableStream({
       async start(controller) {
         const sendEvent = (payload: unknown) => {
+          if (clientGone) return;
           controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
         };
 
         try {
-          const result = await runGeneratePipeline(parsed.data, (progress) => {
-            sendEvent({ type: "progress", progress });
-          });
+          const result = await runGeneratePipeline(
+            parsed.data,
+            context,
+            (progress) => {
+              sendEvent({ type: "progress", progress });
+            }
+          );
           sendEvent({
             type: "progress",
             progress: {
@@ -342,14 +341,19 @@ export async function POST(request: NextRequest) {
           sendEvent({ type: "result", data: result });
         } catch (err) {
           console.error("[POST /api/playlist/generate] Stream Error:", err);
-          const message =
-            err instanceof Error
-              ? err.message
-              : "플레이리스트 생성 중 오류가 발생했습니다.";
-          sendEvent({ type: "error", error: message });
+          sendEvent({
+            type: "error",
+            error: toPublicMessage(
+              err,
+              "플레이리스트 생성 중 오류가 발생했습니다."
+            ),
+          });
         } finally {
-          controller.close();
+          if (!clientGone) controller.close();
         }
+      },
+      cancel() {
+        clientGone = true;
       },
     });
 
@@ -360,9 +364,10 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    console.error("[POST /api/playlist/generate] Error:", err);
-    const message =
-      err instanceof Error ? err.message : "플레이리스트 생성 중 오류가 발생했습니다.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "POST /api/playlist/generate",
+      "플레이리스트 생성 중 오류가 발생했습니다."
+    );
   }
 }

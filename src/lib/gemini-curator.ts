@@ -1,5 +1,12 @@
-import { GoogleGenAI } from "@google/genai";
+import crypto from "node:crypto";
 import { z } from "zod";
+import { buildPlatformSearchLinks } from "@/lib/platform-links";
+import { requestGeminiJson } from "@/lib/server/gemini";
+import {
+  arrangeByArc,
+  ensureSections,
+  estimateEnergy,
+} from "@/lib/setlist-arc";
 import { getRatingWeight } from "@/lib/watched-anime-store";
 import { buildTrackCacheKeys } from "@/lib/youtube-cache";
 import type {
@@ -23,7 +30,13 @@ import {
 
 const VALID_SCENES: SceneDomain[] = ["anime", "vocaloid", "rhythm_doujin"];
 
-const ANIME_THEME_TYPES: ThemeType[] = ["OP", "ED", "OST", "INSERT", "CHARACTER"];
+const ANIME_THEME_TYPES: ThemeType[] = [
+  "OP",
+  "ED",
+  "OST",
+  "INSERT",
+  "CHARACTER",
+];
 
 export function normalizeScenes(scenes?: SceneDomain[]): SceneDomain[] {
   if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -93,6 +106,9 @@ const TrackSchema = z.object({
   bpmVibe: z.string().min(1),
   reason: z.string().min(1),
   setlistSection: z.string().optional(),
+  // 보조 정보가 어긋났다고 셋리 전체를 버리지 않는다.
+  composer: z.string().trim().min(1).max(120).optional().catch(undefined),
+  energy: z.number().min(0).max(100).optional().catch(undefined),
 });
 
 const GeminiPlaylistSchema = z.object({
@@ -189,6 +205,16 @@ export function buildTrackJsonSchema(
         description:
           "Short Korean setlist arc label such as '오프닝', '빌드업', '피크', '감정 전환', or '앵콜'.",
       },
+      composer: {
+        type: "string",
+        description:
+          "Composer credited for this exact song, in original script. Omit this field unless you are certain.",
+      },
+      energy: {
+        type: "integer",
+        description:
+          "Perceived intensity from 0 (hushed ballad) to 100 (explosive peak), judged by tempo, density and vocal delivery relative to the rest of the setlist.",
+      },
     },
     required: [
       ...(isAnimeOnly ? [] : ["scene"]),
@@ -260,50 +286,6 @@ export function buildExtendJsonSchema(
   };
 }
 
-const GENERIC_ORIGIN_LABELS = new Set([
-  "보컬로이드",
-  "vocaloid",
-  "우타이테",
-  "utaite",
-  "동인",
-  "동인곡",
-  "doujin",
-  "리듬게임",
-  "rhythm",
-  "rhythmgame",
-  "original",
-  "오리지널",
-]);
-
-function isGenericOriginLabel(value?: string): boolean {
-  if (!value) return true;
-  const normalized = value.trim().toLowerCase().replace(/\s+/g, "");
-  return !normalized || GENERIC_ORIGIN_LABELS.has(normalized);
-}
-
-function makePlatformSearchUrls(track: {
-  scene?: SceneDomain;
-  title: string;
-  artist: string;
-  animeTitleJapanese: string;
-  animeTitleRomaji: string;
-}) {
-  const originRaw = track.animeTitleJapanese || track.animeTitleRomaji;
-  const includeOrigin =
-    !track.scene ||
-    track.scene === "anime" ||
-    !isGenericOriginLabel(originRaw);
-  const ytQuery = encodeURIComponent(
-    `${track.title} ${track.artist}${includeOrigin && originRaw ? ` ${originRaw}` : ""}`
-  );
-  const spQuery = encodeURIComponent(`${track.title} ${track.artist}`);
-  return {
-    youtubeUrl: `https://www.youtube.com/results?search_query=${ytQuery}`,
-    youtubeMusicUrl: `https://music.youtube.com/search?q=${ytQuery}`,
-    spotifyUrl: `https://open.spotify.com/search/${spQuery}`,
-  };
-}
-
 export function normalizeForCompare(str: string): string {
   return str
     .toLowerCase()
@@ -312,19 +294,37 @@ export function normalizeForCompare(str: string): string {
 }
 
 export function isTrackInKnownLibrary(
-  track: { title: string; titleRomaji: string; artist: string },
+  track: {
+    title: string;
+    titleRomaji: string;
+    artist: string;
+    artistRomaji?: string;
+  },
   knownTracks: KnownTrackItem[]
 ): boolean {
   if (knownTracks.length === 0) return false;
   const titleTargets = [track.title, track.titleRomaji]
     .map(normalizeForCompare)
     .filter((s) => s.length >= 2);
+  const artistTargets = [track.artist, track.artistRomaji ?? ""]
+    .map(normalizeForCompare)
+    .filter((s) => s.length >= 2);
 
   for (const known of knownTracks) {
     const rawNorm = normalizeForCompare(known.rawTitle);
     if (!rawNorm) continue;
+    const channelNorm = normalizeForCompare(known.channelTitle ?? "");
     for (const target of titleTargets) {
-      if (rawNorm.includes(target) || target.includes(rawNorm)) {
+      if (rawNorm === target) return true;
+      if (target.length >= 4 && rawNorm.includes(target)) return true;
+      if (rawNorm.length >= 4 && target.includes(rawNorm)) return true;
+      // "紅蓮" 같은 짧은 제목은 "紅蓮華"에도 들어 있으므로 아티스트까지 맞아야 한다.
+      if (
+        rawNorm.includes(target) &&
+        artistTargets.some(
+          (artist) => rawNorm.includes(artist) || channelNorm.includes(artist)
+        )
+      ) {
         return true;
       }
     }
@@ -416,7 +416,9 @@ function describeFamiliarity(
   }
 }
 
-function resolvePopularityLevel(input: PlaylistGenerateRequest): PopularityLevel {
+function resolvePopularityLevel(
+  input: PlaylistGenerateRequest
+): PopularityLevel {
   if (input.popularityLevel) return input.popularityLevel;
   return input.includeHiddenGems === false ? 2 : 3;
 }
@@ -473,11 +475,14 @@ export function hydrateTracks(
       userKnownKeys.size > 0 &&
       buildTrackCacheKeys(item).some((k) => userKnownKeys.has(k));
 
-    const urls = makePlatformSearchUrls({ ...item, scene });
+    const urls = buildPlatformSearchLinks({ ...item, scene });
     result.push({
-      id: `trk-${idSeedOffset + result.length + 1}-${Buffer.from(dedupeKey)
-        .toString("hex")
-        .slice(0, 8)}`,
+      // 앞 몇 글자만 쓰면 첫 글자가 같은 다른 곡과 ID가 겹쳐 재생 영상이 섞인다.
+      id: `trk-${idSeedOffset + result.length + 1}-${crypto
+        .createHash("sha256")
+        .update(dedupeKey)
+        .digest("hex")
+        .slice(0, 12)}`,
       ...item,
       scene,
       inUserLibrary:
@@ -686,7 +691,6 @@ export async function generatePlaylistWithGemini(
     return generateFallbackPlaylist(input, options);
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const systemInstruction = buildMultiSceneSystemInstruction(
     scenes,
     vocaloidVocalMode
@@ -780,24 +784,13 @@ ${sceneScopeLine}${vocalModeLine}- 시드(기준 작품 / 아티스트 / 서클 
 - 요청 곡 수: ${requestedCount}곡
 ${excludedBlock}${tasteContextBlock}${watchedContextBlock}`;
 
-  const interaction = await ai.interactions.create({
-    model: "gemini-3.8-flash",
-    store: false,
-    system_instruction: systemInstruction,
+  const parsed = await requestGeminiJson({
+    apiKey,
+    systemInstruction,
     input: userPrompt,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: buildPlaylistJsonSchema(scenes, vocaloidVocalMode),
-    },
+    jsonSchema: buildPlaylistJsonSchema(scenes, vocaloidVocalMode),
+    validator: GeminiPlaylistSchema,
   });
-
-  const text = interaction.output_text;
-  if (!text) {
-    throw new Error("Gemini API로부터 빈 응답을 받았습니다.");
-  }
-
-  const parsed = GeminiPlaylistSchema.parse(JSON.parse(text));
   let hydrated = hydrateTracks(parsed.tracks, allKnownTracks, userKnownKeys);
 
   // Deterministically exclude any track from recent generated playlists when enabled
@@ -835,17 +828,18 @@ ${excludedBlock}${tasteContextBlock}${watchedContextBlock}`;
     curatorSummary: parsed.curatorSummary,
     mode: "gemini",
     scenes,
-    tracks: hydrated.slice(0, input.trackCount),
+    tracks: ensureSections(hydrated.slice(0, input.trackCount)),
   };
 }
-
 
 function getCatalogEntryScene(entry: CuratedCatalogEntry): SceneDomain {
   return entry.scene ?? inferSceneFromThemeType(entry.themeType);
 }
 
-
-function matchEra(year: number | null, era: PlaylistGenerateRequest["era"]): boolean {
+function matchEra(
+  year: number | null,
+  era: PlaylistGenerateRequest["era"]
+): boolean {
   if (!year || era === "ALL") return true;
   if (era === "2020s") return year >= 2020;
   if (era === "2010s") return year >= 2010 && year <= 2019;
@@ -922,7 +916,8 @@ export function generateFallbackPlaylist(
         score += 35;
       }
 
-      const haystack = `${item.animeTitle} ${item.animeTitleRomaji} ${item.animeTitleJapanese} ${item.title} ${item.titleRomaji} ${item.artist} ${item.artistRomaji} ${item.bpmVibe} ${item.tags.join(" ")}`.toLowerCase();
+      const haystack =
+        `${item.animeTitle} ${item.animeTitleRomaji} ${item.animeTitleJapanese} ${item.title} ${item.titleRomaji} ${item.artist} ${item.artistRomaji} ${item.bpmVibe} ${item.tags.join(" ")}`.toLowerCase();
       for (const genre of genres) {
         const tokens = genre
           .toLowerCase()
@@ -951,7 +946,8 @@ export function generateFallbackPlaylist(
         score += popularityLevel === 4 ? 24 : 12;
       }
 
-      const inLib = knownTracks.length > 0 && isTrackInKnownLibrary(item, knownTracks);
+      const inLib =
+        knownTracks.length > 0 && isTrackInKnownLibrary(item, knownTracks);
       if (familiarityLevel === 1 && inLib) score -= 120;
       if (familiarityLevel === 4 && inLib) score += 40;
       if (familiarityLevel === 5) score += inLib ? 80 : -80;
@@ -1037,26 +1033,29 @@ export function generateFallbackPlaylist(
     ? "애니송"
     : scenes
         .map((s) =>
-          s === "anime"
-            ? "애니송"
-            : s === "vocaloid"
-              ? "보카로"
-              : "리듬·동인"
+          s === "anime" ? "애니송" : s === "vocaloid" ? "보카로" : "리듬·동인"
         )
         .join(" × ");
-  const moodSummary =
-    input.moods.length > 0 ? input.moods.join(" · ") : `밸런스 ${sceneLabel}`;
-  const seedSummary =
-    input.seeds.length > 0 ? `${input.seeds[0]} 기반 ` : "";
+  const seedName = input.seeds[0];
+  const moodName = input.moods[0]?.split("/")[0].trim();
+  const title = seedName
+    ? `${seedName}에서 시작하는 ${sceneLabel} 셋리`
+    : moodName
+      ? `${moodName} ${sceneLabel} 셋리`
+      : `처음 만나는 ${sceneLabel} 셋리`;
+
+  const tracks = arrangeByArc(
+    hydrateTracks(scored, knownTracks, userKnownKeys)
+  );
+  const artistCount = new Set(tracks.map((t) => t.artist)).size;
 
   return {
-    title: `${seedSummary}${moodSummary} ${sceneLabel} 플리`,
-    description: `AniTune이 큐레이션한 ${moodSummary} 테마의 ${sceneLabel} 플레이리스트 (${scored.length}곡)`,
-    curatorSummary:
-      "현재 GEMINI_API_KEY가 설정되지 않아 샘플 카탈로그 모드로 생성되었습니다. .env.local에 GEMINI_API_KEY를 추가하면 취향 DNA와 4단계 비중을 반영한 실시간 AI 선곡이 동작합니다.",
+    title,
+    description: `${[...input.moods, ...genres].slice(0, 3).join(", ") || "오프닝부터 앵콜까지"}`,
+    curatorSummary: `AniTune이 미리 골라 둔 카탈로그에서 조건에 가까운 ${tracks.length}곡, ${artistCount}팀을 뽑아 오프닝에서 앵콜까지 에너지가 이어지도록 배치한 샘플 셋리입니다.`,
     mode: "demo-fallback",
     scenes,
-    tracks: hydrateTracks(scored, knownTracks, userKnownKeys),
+    tracks,
   };
 }
 
@@ -1081,6 +1080,36 @@ function inferPlaylistScenes(playlist: GeneratedPlaylist): SceneDomain[] {
   return normalizeScenes(fromTracks);
 }
 
+/** 샘플 모드의 교체. 힌트를 조건으로 바꾸고 원래 곡의 자리에 어울리는 곡을 고른다. */
+function pickFallbackReplacement(
+  pool: CuratedCatalogEntry[],
+  target: PlaylistTrack,
+  hint = ""
+): CuratedCatalogEntry {
+  const baseEnergy = estimateEnergy(target);
+  const wanted = /빠른|빠르|신나|강렬|업템포/.test(hint)
+    ? baseEnergy + 18
+    : /잔잔|느린|차분|발라드/.test(hint)
+      ? baseEnergy - 25
+      : baseEnergy;
+  const wantsSameWork = /같은 작품/.test(hint);
+  const wantsDeepCut = /마이너|딥컷|숨은/.test(hint);
+
+  const ranked = pool
+    .map((entry) => {
+      let distance = Math.abs(estimateEnergy(entry) - wanted);
+      if (entry.themeType !== target.themeType) distance += 6;
+      if (wantsSameWork && entry.animeTitle !== target.animeTitle)
+        distance += 100;
+      if (wantsDeepCut && entry.themeType === "OP") distance += 40;
+      return { entry, distance };
+    })
+    .sort((a, b) => a.distance - b.distance);
+  // 같은 버튼을 다시 눌렀을 때 다른 곡이 나오도록 상위 몇 곡 중에서 고른다.
+  const shortlist = ranked.slice(0, wantsSameWork ? 1 : 4);
+  return shortlist[Math.floor(Math.random() * shortlist.length)].entry;
+}
+
 export async function rerollSingleTrackWithGemini(params: {
   currentPlaylist: GeneratedPlaylist;
   targetTrack: PlaylistTrack;
@@ -1102,8 +1131,7 @@ export async function rerollSingleTrackWithGemini(params: {
   const rerollScenes = normalizeScenes(
     playlistScenes.includes(targetScene) ? [targetScene] : playlistScenes
   );
-  const isAnimeOnly =
-    rerollScenes.length === 1 && rerollScenes[0] === "anime";
+  const isAnimeOnly = rerollScenes.length === 1 && rerollScenes[0] === "anime";
   const vocalMode: VocaloidVocalMode =
     targetTrack.themeType === "UTAITE" ? "allow_covers" : "original_only";
 
@@ -1120,9 +1148,7 @@ export async function rerollSingleTrackWithGemini(params: {
       (item) => !isTrackExcluded(item, existingRefs)
     );
     const pool = candidates.length > 0 ? candidates : activeCatalog;
-    const sameType = pool.filter((c) => c.themeType === targetTrack.themeType);
-    const chosenPool = sameType.length > 0 ? sameType : pool;
-    const picked = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+    const picked = pickFallbackReplacement(pool, targetTrack, hint);
     const { tags: _tags, ...rawTrack } = picked;
     void _tags;
     const [hydrated] = hydrateTracks(
@@ -1139,7 +1165,6 @@ export async function rerollSingleTrackWithGemini(params: {
     return hydrated;
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const trackListSummary = currentPlaylist.tracks
     .map(
       (t, i) =>
@@ -1167,31 +1192,20 @@ ${trackListSummary}
 
 ${sceneConstraint}`;
 
-  const interaction = await ai.interactions.create({
-    model: "gemini-3.8-flash",
-    store: false,
-    system_instruction: isAnimeOnly
+  const parsed = await requestGeminiJson({
+    apiKey,
+    systemInstruction: isAnimeOnly
       ? "당신은 일본 애니메이션 음악 전문 큐레이터 'AniTune'입니다. 기존 플레이리스트 목록과 중복되지 않으며 해당 섹션과 분위기에 딱 맞는 실존 애니송 1곡을 JSON 스키마로 정확히 제안하세요."
       : `당신은 일본 서브컬처 음악(${formatSceneNames(rerollScenes)}) 전문 큐레이터 'AniTune'입니다. 기존 플레이리스트 목록과 중복되지 않으며 해당 섹션과 사운드 결에 딱 맞는 실존 트랙 1곡을 JSON 스키마로 정확히 제안하세요.`,
     input: userPrompt,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: buildTrackJsonSchema(rerollScenes, vocalMode),
-    },
+    jsonSchema: buildTrackJsonSchema(rerollScenes, vocalMode),
+    validator: TrackSchema,
   });
-
-  const text = interaction.output_text;
-  if (!text) {
-    throw new Error("Gemini API로부터 교체 트랙 응답을 받지 못했습니다.");
-  }
-
-  const parsed = TrackSchema.parse(JSON.parse(text));
   const [hydrated] = hydrateTracks(
     [
       {
         ...parsed,
-        setlistSection: parsed.setlistSection ?? targetTrack.setlistSection,
+        setlistSection: targetTrack.setlistSection ?? parsed.setlistSection,
       },
     ],
     knownTracks,
@@ -1222,7 +1236,9 @@ export async function extendPlaylistWithGemini(params: {
 
   const scenes = inferPlaylistScenes(currentPlaylist);
   const isAnimeOnly = scenes.length === 1 && scenes[0] === "anime";
-  const hasUtaite = currentPlaylist.tracks.some((t) => t.themeType === "UTAITE");
+  const hasUtaite = currentPlaylist.tracks.some(
+    (t) => t.themeType === "UTAITE"
+  );
   const vocalMode: VocaloidVocalMode = hasUtaite
     ? "allow_covers"
     : "original_only";
@@ -1252,7 +1268,6 @@ export async function extendPlaylistWithGemini(params: {
     return hydrateTracks(picked, knownTracks, userKnownKeys, idOffset);
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const existingSummary = currentPlaylist.tracks
     .map(
       (t, i) =>
@@ -1278,32 +1293,23 @@ ${existingSummary}
 
 ${sceneConstraint}`;
 
-  const interaction = await ai.interactions.create({
-    model: "gemini-3.8-flash",
-    store: false,
-    system_instruction: isAnimeOnly
+  const parsed = await requestGeminiJson({
+    apiKey,
+    systemInstruction: isAnimeOnly
       ? "당신은 일본 애니메이션 음악 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 뒷 흐름을 매끄럽게 잇는 실존 애니송만 선별하세요."
       : `당신은 일본 서브컬처 음악(${formatSceneNames(scenes)}) 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 뒷 흐름을 매끄럽게 잇는 실존 곡만 선별하세요.`,
     input: userPrompt,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: buildExtendJsonSchema(scenes, vocalMode),
-    },
+    jsonSchema: buildExtendJsonSchema(scenes, vocalMode),
+    validator: ExtendResponseSchema,
   });
-
-  const text = interaction.output_text;
-  if (!text) {
-    throw new Error("Gemini API로부터 추가 트랙 응답을 받지 못했습니다.");
-  }
-
-  const parsed = ExtendResponseSchema.parse(JSON.parse(text));
   const hydrated = hydrateTracks(
     parsed.tracks,
     knownTracks,
     userKnownKeys,
     idOffset
   );
-  const nonDuplicate = hydrated.filter((t) => !isTrackExcluded(t, existingRefs));
+  const nonDuplicate = hydrated.filter(
+    (t) => !isTrackExcluded(t, existingRefs)
+  );
   return (nonDuplicate.length > 0 ? nonDuplicate : hydrated).slice(0, addCount);
 }

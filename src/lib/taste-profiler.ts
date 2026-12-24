@@ -1,5 +1,5 @@
-import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
+import { requestGeminiJson } from "@/lib/server/gemini";
 import type { KnownTrackItem, TasteDNA } from "@/types/playlist";
 
 const TasteDNASchema = z.object({
@@ -81,8 +81,6 @@ export async function analyzeTasteDNA(
     return buildFallbackTasteDNA(tracks);
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-
   const compactTrackList = tracks
     .slice(0, 120)
     .map(
@@ -91,24 +89,13 @@ export async function analyzeTasteDNA(
     )
     .join("\n");
 
-  const interaction = await ai.interactions.create({
-    model: "gemini-3.8-flash",
-    store: false,
-    system_instruction: `당신은 일본 애니메이션 음악(애니송) 및 J-POP 전문 음악 프로파일러입니다.
+  return requestGeminiJson({
+    apiKey,
+    systemInstruction: `당신은 일본 애니메이션 음악(애니송) 및 J-POP 전문 음악 프로파일러입니다.
 사용자의 YouTube 플레이리스트/좋아요 목록에는 일반 유튜브 영상이나 비애니송 영상이 일부 섞여 있을 수 있습니다.
 비음악/노이즈 영상은 무시하고, 애니송·보컬로이드·일본 밴드·게임/애니 OST 트랙들을 중심으로 사용자의 "애니송 취향 DNA"를 날카롭게 추출하세요.`,
     input: `다음은 사용자가 선택한 YouTube 라이브러리 목록입니다. 이 목록에서 음악 취향 패턴(사운드 질감, 보컬 톤, 선호 아티스트/작곡가 계보, 주력 연대, 추천 시드 작품)을 분석해 주세요.\n\n${compactTrackList}`,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: TASTE_DNA_JSON_SCHEMA,
-    },
+    jsonSchema: TASTE_DNA_JSON_SCHEMA,
+    validator: TasteDNASchema,
   });
-
-  const text = interaction.output_text;
-  if (!text) {
-    return buildFallbackTasteDNA(tracks);
-  }
-
-  return TasteDNASchema.parse(JSON.parse(text));
 }

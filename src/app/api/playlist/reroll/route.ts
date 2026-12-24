@@ -1,30 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { GeneratedPlaylistSchema } from "@/lib/schemas";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import { rerollSingleTrackWithGemini } from "@/lib/gemini-curator";
 import {
   enrichPlaylistTracks,
   loadUserTrackContext,
 } from "@/lib/track-enrichment";
-import type { GeneratedPlaylist } from "@/types/playlist";
 
 const RerollSchema = z.object({
-  playlist: z.object({
-    title: z.string().min(1),
-    description: z.string(),
-    curatorSummary: z.string(),
-    mode: z.enum(["gemini", "demo-fallback"]),
-    scenes: z
-      .array(z.enum(["anime", "vocaloid", "rhythm_doujin"]))
-      .optional(),
-    tracks: z.array(z.any()).min(1),
-  }),
+  playlist: GeneratedPlaylistSchema,
   trackId: z.string().min(1),
   hint: z.string().max(300).optional(),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "edit");
+    const body = await readJsonBody(request);
     const parsed = RerollSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -33,7 +28,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const currentPlaylist = parsed.data.playlist as GeneratedPlaylist;
+    const currentPlaylist = parsed.data.playlist;
     const targetTrack = currentPlaylist.tracks.find(
       (t) => t.id === parsed.data.trackId
     );
@@ -62,9 +57,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ track: enriched });
   } catch (err) {
-    console.error("[POST /api/playlist/reroll] Error:", err);
-    const message =
-      err instanceof Error ? err.message : "트랙 교체 중 오류가 발생했습니다.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "POST /api/playlist/reroll",
+      "트랙 교체 중 오류가 발생했습니다."
+    );
   }
 }

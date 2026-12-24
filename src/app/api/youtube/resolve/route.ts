@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  SceneSchema,
+  ThemeTypeSchema,
+  YouTubeVideoIdSchema,
+} from "@/lib/schemas";
+import { isPublicDeployment } from "@/lib/server/deployment";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import { searchYouTubeTrack, YouTubeApiError } from "@/lib/youtube";
 import {
@@ -13,49 +22,46 @@ const ResolveSchema = z.object({
   tracks: z
     .array(
       z.object({
-        id: z.string().min(1),
-        scene: z.enum(["anime", "vocaloid", "rhythm_doujin"]).optional(),
-        themeType: z
-          .enum([
-            "OP",
-            "ED",
-            "OST",
-            "INSERT",
-            "CHARACTER",
-            "VOCALOID",
-            "UTAITE",
-            "RHYTHM",
-            "DOUJIN",
-          ])
-          .optional(),
-        title: z.string().min(1),
-        titleRomaji: z.string().optional().default(""),
-        artist: z.string().min(1),
-        artistRomaji: z.string().optional().default(""),
-        animeTitleJapanese: z.string().optional().default(""),
-        animeTitleRomaji: z.string().optional().default(""),
-        themeLabel: z.string().optional().default(""),
+        id: z.string().min(1).max(80),
+        scene: SceneSchema.optional(),
+        themeType: ThemeTypeSchema.optional(),
+        title: z.string().min(1).max(300),
+        titleRomaji: z.string().max(300).optional().default(""),
+        artist: z.string().min(1).max(300),
+        artistRomaji: z.string().max(300).optional().default(""),
+        animeTitleJapanese: z.string().max(300).optional().default(""),
+        animeTitleRomaji: z.string().max(300).optional().default(""),
+        themeLabel: z.string().max(300).optional().default(""),
       })
     )
     .min(1)
     .max(5),
-  excludeVideoIds: z.array(z.string()).optional().default([]),
+  excludeVideoIds: z
+    .array(YouTubeVideoIdSchema)
+    .max(200)
+    .optional()
+    .default([]),
 });
 
 const ConfirmSchema = z.object({
   track: z.object({
-    title: z.string().min(1),
-    titleRomaji: z.string().optional().default(""),
-    artist: z.string().min(1),
-    artistRomaji: z.string().optional().default(""),
+    title: z.string().min(1).max(300),
+    titleRomaji: z.string().max(300).optional().default(""),
+    artist: z.string().min(1).max(300),
+    artistRomaji: z.string().max(300).optional().default(""),
   }),
-  videoId: z.string().regex(/^[a-zA-Z0-9_-]{6,20}$/),
-  candidateVideoIds: z.array(z.string()).optional().default([]),
+  videoId: YouTubeVideoIdSchema,
+  candidateVideoIds: z
+    .array(YouTubeVideoIdSchema)
+    .max(60)
+    .optional()
+    .default([]),
 });
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "write");
+    const body = await readJsonBody(request);
     const parsed = ConfirmSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -66,21 +72,20 @@ export async function PATCH(request: NextRequest) {
 
     const { track, videoId, candidateVideoIds } = parsed.data;
     const existing = await lookupCachedYouTubeMatch(track);
+    const known = existing?.candidateVideoIds ?? [];
     const mergedCandidates = Array.from(
-      new Set([
-        videoId,
-        ...candidateVideoIds,
-        ...(existing?.candidateVideoIds ?? []),
-      ])
-    )
-      .filter(Boolean)
-      .slice(0, 8);
+      new Set([videoId, ...candidateVideoIds, ...known])
+    ).slice(0, 8);
 
-    await saveCachedYouTubeMatch(track, {
-      videoId,
-      candidateVideoIds: mergedCandidates,
-      title: existing?.title || track.title,
-    });
+    // 영상 캐시는 모든 방문자가 함께 쓴다. 공개 서버에서는 한 사람의 선택이
+    // 다른 사람의 재생 영상을 바꾸지 않도록 자기 셋리에만 반영한다.
+    if (!isPublicDeployment()) {
+      await saveCachedYouTubeMatch(track, {
+        videoId,
+        candidateVideoIds: mergedCandidates,
+        title: existing?.title || track.title,
+      });
+    }
 
     return NextResponse.json({
       youtubeVideoId: videoId,
@@ -89,17 +94,18 @@ export async function PATCH(request: NextRequest) {
       youtubeMusicUrl: `https://music.youtube.com/watch?v=${videoId}`,
     });
   } catch (err) {
-    console.error("[PATCH /api/youtube/resolve] Error:", err);
-    return NextResponse.json(
-      { error: "영상 확정을 저장하는 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "PATCH /api/youtube/resolve",
+      "영상 확정을 저장하는 중 오류가 발생했습니다."
     );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "resolve");
+    const body = await readJsonBody(request);
     const parsed = ResolveSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -195,16 +201,16 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ resolved, configured: true });
   } catch (err) {
-    console.error("[POST /api/youtube/resolve] Error:", err);
     if (err instanceof YouTubeApiError) {
       return NextResponse.json(
         { error: err.message, configured: err.status !== 401 },
         { status: err.status }
       );
     }
-    return NextResponse.json(
-      { error: "영상 ID를 찾는 중 오류가 발생했습니다." },
-      { status: 500 }
+    return apiErrorResponse(
+      err,
+      "POST /api/youtube/resolve",
+      "영상 ID를 찾는 중 오류가 발생했습니다."
     );
   }
 }

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { isPublicDeployment } from "@/lib/server/deployment";
+import { apiErrorResponse } from "@/lib/server/errors";
+import { readJsonBody } from "@/lib/server/request";
 import {
   getYouTubeQuotaStatus,
   setManualYouTubeQuotaUsed,
@@ -18,7 +21,14 @@ const PatchSchema = z.object({
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = await request.json();
+    // 할당량은 서버 전체가 함께 쓰는 값이라 방문자가 바꿀 수 없다.
+    if (isPublicDeployment()) {
+      return NextResponse.json(
+        { error: "할당량 보정은 로컬 모드에서만 사용할 수 있습니다." },
+        { status: 403 }
+      );
+    }
+    const body = await readJsonBody(request);
     const parsed = PatchSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -43,10 +53,11 @@ export async function PATCH(request: NextRequest) {
 
     const updated = await setManualYouTubeQuotaUsed(used);
     return NextResponse.json(updated);
-  } catch {
-    return NextResponse.json(
-      { error: "할당량 보정 저장 중 오류가 발생했습니다." },
-      { status: 500 }
+  } catch (err) {
+    return apiErrorResponse(
+      err,
+      "PATCH /api/youtube/quota",
+      "할당량 보정 저장 중 오류가 발생했습니다."
     );
   }
 }

@@ -1,4 +1,8 @@
 import crypto from "node:crypto";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { isGenericOriginLabel } from "@/lib/platform-links";
+import { PublicError } from "@/lib/server/errors";
+import { fetchExternal } from "@/lib/server/http";
 import {
   lookupCachedYouTubeMatch,
   saveCachedYouTubeBatch,
@@ -16,6 +20,8 @@ import type {
   ThemeType,
   YouTubePlaylistSummary,
 } from "@/types/playlist";
+
+export { mapWithConcurrency } from "@/lib/concurrency";
 
 interface YouTubeSearchItem {
   id?: { videoId?: string };
@@ -47,49 +53,6 @@ export function parseIsoDurationSec(iso?: string): number {
   return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
 }
 
-export async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  mapper: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-
-  async function worker() {
-    while (true) {
-      const current = nextIndex;
-      nextIndex += 1;
-      if (current >= items.length) break;
-      results[current] = await mapper(items[current], current);
-    }
-  }
-
-  await Promise.all(Array.from({ length: limit }, () => worker()));
-  return results;
-}
-
-const GENERIC_ORIGIN_LABELS = new Set([
-  "보컬로이드",
-  "vocaloid",
-  "우타이테",
-  "utaite",
-  "동인",
-  "동인곡",
-  "doujin",
-  "리듬게임",
-  "rhythm",
-  "rhythmgame",
-  "original",
-  "오리지널",
-]);
-
-function isGenericOriginLabel(str: string): boolean {
-  const norm = str.trim().toLowerCase().replace(/\s+/g, "");
-  return !norm || GENERIC_ORIGIN_LABELS.has(norm);
-}
-
 export function getYouTubeThumbnailUrl(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
@@ -109,11 +72,16 @@ function buildSearchUrls(track: PlaylistTrack) {
   };
 }
 
+function decodeCodePoint(code: number): string {
+  // fromCharCode는 이모지처럼 U+FFFF를 넘는 문자를 깨뜨린다.
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+}
+
 export function decodeHtmlEntities(str: string): string {
   return str
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#(\d+);/g, (_, dec) => decodeCodePoint(Number(dec)))
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
-      String.fromCharCode(parseInt(hex, 16))
+      decodeCodePoint(parseInt(hex, 16))
     )
     .replace(/&apos;/g, "'")
     .replace(/&quot;/g, '"')
@@ -326,10 +294,20 @@ async function queryYouTubeSearch(
 
   await recordYouTubeQuotaUsage({ units: 100, category: "search" });
 
-  const res = await fetch(
+  const res = await fetchExternal(
     `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
-    { headers, cache: "no-store" }
+      { headers }
   );
+
+  if (!res) {
+    if (options.throwOnError) {
+      throw new YouTubeApiError(
+        503,
+        "YouTube에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+      );
+    }
+    return [];
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -368,11 +346,11 @@ export async function fetchVideoEmbedStatuses(
 
   try {
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const res = await fetch(
+    const res = await fetchExternal(
       `https://www.googleapis.com/youtube/v3/videos?${params.toString()}`,
-      { headers, cache: "no-store" }
+      { headers }
     );
-    if (!res.ok) return statusMap;
+    if (!res?.ok) return statusMap;
 
     const data = (await res.json()) as { items?: YouTubeVideoDetailItem[] };
     for (const item of data.items ?? []) {
@@ -942,7 +920,7 @@ export async function createYouTubePlaylist(params: {
 
   // Phase 2: Create playlist and insert items sequentially to preserve setlist order
   await recordYouTubeQuotaUsage({ units: 50, category: "write" });
-  const createRes = await fetch(
+  const createRes = await fetchExternal(
     "https://www.googleapis.com/youtube/v3/playlists?part=snippet,status",
     {
       method: "POST",
@@ -962,9 +940,14 @@ export async function createYouTubePlaylist(params: {
     }
   );
 
-  if (!createRes.ok) {
-    const errText = await createRes.text();
-    throw new Error(`YouTube 플레이리스트 생성 실패 (${createRes.status}): ${errText}`);
+  if (!createRes?.ok) {
+    const errText = (await createRes?.text()) ?? "no response";
+    throw new PublicError(
+      createRes?.status === 403
+        ? "YouTube 하루 할당량이 끝났거나 계정에 재생목록을 만들 권한이 없습니다."
+        : `YouTube에 재생목록을 만들지 못했습니다 (${createRes?.status ?? "응답 없음"}). 잠시 뒤 다시 시도해 주세요.`,
+      { status: 502, cause: errText.slice(0, 500) }
+    );
   }
 
   const created = (await createRes.json()) as { id: string };
@@ -986,7 +969,7 @@ export async function createYouTubePlaylist(params: {
     }
 
     await recordYouTubeQuotaUsage({ units: 50, category: "write" });
-    const insertRes = await fetch(
+    const insertRes = await fetchExternal(
       "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
       {
         method: "POST",
@@ -1006,14 +989,20 @@ export async function createYouTubePlaylist(params: {
       }
     );
 
-    if (!insertRes.ok) {
-      const errText = await insertRes.text();
+    // 한 곡이 실패해도 멈추지 않는다. 이미 만든 재생목록의 링크를 잃으면 안 된다.
+    if (!insertRes?.ok) {
+      console.warn(
+        `[YouTube playlistItems.insert] HTTP ${insertRes?.status}:`,
+        (await insertRes?.text())?.slice(0, 200)
+      );
       results.push({
         trackId: track.id,
         title: track.title,
         artist: track.artist,
         status: "failed",
-        reason: `추가 실패 (${insertRes.status}): ${errText.slice(0, 120)}`,
+        reason: insertRes
+          ? `YouTube가 추가를 거부했습니다 (${insertRes.status})`
+          : "YouTube가 응답하지 않았습니다",
       });
       continue;
     }
@@ -1044,14 +1033,14 @@ export async function listUserYouTubePlaylists(
   // 1. Fetch "Likes" special playlist ID from user's channel
   try {
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const chRes = await fetch(
+    const chRes = await fetchExternal(
       "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         cache: "no-store",
       }
     );
-    if (chRes.ok) {
+    if (chRes?.ok) {
       const chData = (await chRes.json()) as {
         items?: Array<{
           contentDetails?: { relatedPlaylists?: { likes?: string } };
@@ -1084,16 +1073,17 @@ export async function listUserYouTubePlaylists(
     }
 
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const plRes = await fetch(url.toString(), {
+    const plRes = await fetchExternal(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
 
-    if (!plRes.ok) {
+    if (!plRes?.ok) {
       if (page === 0) {
-        const errText = await plRes.text();
-        throw new Error(
-          `YouTube 플레이리스트 목록 조회 실패 (${plRes.status}): ${errText}`
+        const errText = (await plRes?.text()) ?? "no response";
+        throw new PublicError(
+          `YouTube 재생목록을 불러오지 못했습니다 (${plRes?.status ?? "응답 없음"}). 계정을 다시 연결해 보세요.`,
+          { status: 502, cause: errText.slice(0, 500) }
         );
       }
       break;
@@ -1158,12 +1148,12 @@ export async function fetchYouTubePlaylistTracks(params: {
       }
 
       await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-      const res = await fetch(url.toString(), {
+      const res = await fetchExternal(url.toString(), {
         headers: { Authorization: `Bearer ${accessToken}` },
         cache: "no-store",
       });
 
-      if (!res.ok) break;
+      if (!res?.ok) break;
 
       const data = (await res.json()) as {
         nextPageToken?: string;

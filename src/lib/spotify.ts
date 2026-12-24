@@ -1,3 +1,5 @@
+import { PublicError } from "@/lib/server/errors";
+import { fetchExternal } from "@/lib/server/http";
 import type { ExportTrackResult, PlaylistTrack } from "@/types/playlist";
 
 interface SpotifyTrackItem {
@@ -37,8 +39,12 @@ function scoreSpotifyCandidate(
   }
 
   let score = 0;
-  const titleTargets = [track.title, track.titleRomaji].map(normalize).filter(Boolean);
-  const artistTargets = [track.artist, track.artistRomaji].map(normalize).filter(Boolean);
+  const titleTargets = [track.title, track.titleRomaji]
+    .map(normalize)
+    .filter(Boolean);
+  const artistTargets = [track.artist, track.artistRomaji]
+    .map(normalize)
+    .filter(Boolean);
 
   for (const t of titleTargets) {
     if (nameNorm === t) score += 50;
@@ -63,7 +69,7 @@ async function querySpotifySearch(
     limit: "5",
   });
 
-  const res = await fetch(
+  const res = await fetchExternal(
     `https://api.spotify.com/v1/search?${params.toString()}`,
     {
       headers: {
@@ -73,7 +79,7 @@ async function querySpotifySearch(
     }
   );
 
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   const data = (await res.json()) as {
     tracks?: { items?: SpotifyTrackItem[] };
   };
@@ -115,7 +121,8 @@ export async function searchSpotifyTrack(
   return {
     uri: bestCandidate.uri,
     name: bestCandidate.name,
-    artist: bestCandidate.artists?.map((a) => a.name).join(", ") ?? track.artist,
+    artist:
+      bestCandidate.artists?.map((a) => a.name).join(", ") ?? track.artist,
     url: bestCandidate.external_urls?.spotify,
   };
 }
@@ -133,19 +140,22 @@ export async function createSpotifyPlaylist(params: {
 }> {
   const { accessToken, title, description, isPublic, tracks } = params;
 
-  const meRes = await fetch("https://api.spotify.com/v1/me", {
+  const meRes = await fetchExternal("https://api.spotify.com/v1/me", {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: "no-store",
   });
 
-  if (!meRes.ok) {
-    const errText = await meRes.text();
-    throw new Error(`Spotify 사용자 조회 실패 (${meRes.status}): ${errText}`);
+  if (!meRes?.ok) {
+    const errText = (await meRes?.text()) ?? "no response";
+    throw new PublicError(
+      `Spotify 계정 정보를 확인하지 못했습니다 (${meRes?.status ?? "응답 없음"}). 계정을 다시 연결해 보세요.`,
+      { status: 502, cause: errText.slice(0, 500) }
+    );
   }
 
   const me = (await meRes.json()) as { id: string };
 
-  const createRes = await fetch(
+  const createRes = await fetchExternal(
     `https://api.spotify.com/v1/users/${encodeURIComponent(me.id)}/playlists`,
     {
       method: "POST",
@@ -161,9 +171,12 @@ export async function createSpotifyPlaylist(params: {
     }
   );
 
-  if (!createRes.ok) {
-    const errText = await createRes.text();
-    throw new Error(`Spotify 플레이리스트 생성 실패 (${createRes.status}): ${errText}`);
+  if (!createRes?.ok) {
+    const errText = (await createRes?.text()) ?? "no response";
+    throw new PublicError(
+      `Spotify에 재생목록을 만들지 못했습니다 (${createRes?.status ?? "응답 없음"}). 계정을 다시 연결해 보세요.`,
+      { status: 502, cause: errText.slice(0, 500) }
+    );
   }
 
   const created = (await createRes.json()) as {
@@ -215,7 +228,7 @@ export async function createSpotifyPlaylist(params: {
   // Spotify supports adding up to 100 URIs per request
   for (let i = 0; i < urisToAdd.length; i += 100) {
     const chunk = urisToAdd.slice(i, i + 100);
-    const addRes = await fetch(
+    const addRes = await fetchExternal(
       `https://api.spotify.com/v1/playlists/${encodeURIComponent(created.id)}/tracks`,
       {
         method: "POST",
@@ -227,9 +240,12 @@ export async function createSpotifyPlaylist(params: {
       }
     );
 
-    if (!addRes.ok) {
-      const errText = await addRes.text();
-      throw new Error(`Spotify 트랙 추가 실패 (${addRes.status}): ${errText}`);
+    if (!addRes?.ok) {
+      const errText = (await addRes?.text()) ?? "no response";
+      throw new PublicError(
+        `Spotify 재생목록에 곡을 추가하지 못했습니다 (${addRes?.status ?? "응답 없음"}). 계정을 다시 연결해 보세요.`,
+        { status: 502, cause: errText.slice(0, 500) }
+      );
     }
   }
 

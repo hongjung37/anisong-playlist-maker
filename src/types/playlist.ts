@@ -130,6 +130,10 @@ export interface PlaylistTrack {
   bpmVibe: string;
   reason: string;
   setlistSection?: string;
+  /** 작곡가·편곡가. AI가 확신할 때만 채운다. */
+  composer?: string;
+  /** 0(잔잔함)~100(폭발). AI가 매긴 값이 없으면 BPM과 사운드 묘사로 추정한다. */
+  energy?: number;
   inUserLibrary?: boolean;
   coverImage: string | null;
   youtubeVideoId: string | null;
@@ -254,6 +258,7 @@ export interface YouTubeQuotaStatus {
 }
 
 export interface AuthStatus {
+  deploymentMode?: "local" | "public";
   geminiConfigured: boolean;
   youtubeConfigured: boolean;
   youtubeApiKeyConfigured: boolean;
@@ -264,4 +269,12 @@ export interface AuthStatus {
   spotifyDisplayName?: string;
   appUrl: string;
   youtubeQuota?: YouTubeQuotaStatus;
+}
+
+export interface ShareLinkResponse {
+  id: string;
+  url: string;
+  createdAt: string;
+  /** localhost 주소라 다른 사람이 열 수 없으면 false */
+  reachable: boolean;
 }

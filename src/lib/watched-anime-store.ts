@@ -1,35 +1,15 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
-import type {
-  WatchedAnimeItem,
-  WatchedAnimeStatus,
-} from "@/types/playlist";
+import { isPublicDeployment } from "@/lib/server/deployment";
+import { getRepositories, SINGLETON_KEY } from "@/lib/storage";
+import type { WatchedAnimeDocument } from "@/lib/storage/types";
+import type { WatchedAnimeItem, WatchedAnimeStatus } from "@/types/playlist";
 
-interface WatchedAnimeFile {
-  version: 1;
-  updatedAt: string;
-  items: WatchedAnimeItem[];
+/** 혼자 쓰는 로컬 모드에서는 계정과 무관한 보관함 하나를 쓴다. */
+function resolveStoreKey(accountKey?: string): string {
+  return accountKey && isPublicDeployment() ? accountKey : SINGLETON_KEY;
 }
 
-function getDataDir(): string {
-  return path.join(process.cwd(), ".data");
-}
-
-function getStorePath(): string {
-  return path.join(getDataDir(), "watched-anime.json");
-}
-
-let writeChain: Promise<unknown> = Promise.resolve();
-
-function enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
-  const next = writeChain.then(fn, fn);
-  writeChain = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
-}
+export const MAX_WATCHED_ANIME = 2_000;
 
 export function getRatingWeight(rating: string | null): number {
   if (!rating) return 1;
@@ -65,69 +45,60 @@ function normalizeTitleKey(title: string): string {
   return title.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-async function readRawFile(): Promise<WatchedAnimeFile> {
-  try {
-    const raw = await fs.readFile(getStorePath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<WatchedAnimeFile>;
-    if (parsed && Array.isArray(parsed.items)) {
-      return {
-        version: 1,
-        updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-        items: sortWatchedAnime(parsed.items),
-      };
-    }
-  } catch {
-    // Missing or unreadable file -> return empty list
-  }
+function toDocument(items: WatchedAnimeItem[]): WatchedAnimeDocument {
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
-    items: [],
+    items: sortWatchedAnime(items).slice(0, MAX_WATCHED_ANIME),
   };
 }
 
-async function writeRawFile(items: WatchedAnimeItem[]): Promise<WatchedAnimeItem[]> {
-  const sorted = sortWatchedAnime(items);
-  await fs.mkdir(getDataDir(), { recursive: true });
-  const storePath = getStorePath();
-  const tmpPath = `${storePath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  const payload: WatchedAnimeFile = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    items: sorted,
-  };
-  await fs.writeFile(tmpPath, JSON.stringify(payload, null, 2), "utf8");
-  await fs.rename(tmpPath, storePath);
-  return sorted;
+async function mutateItems(
+  accountKey: string | undefined,
+  mutator: (items: WatchedAnimeItem[]) => WatchedAnimeItem[] | null
+): Promise<WatchedAnimeItem[]> {
+  const saved = await getRepositories().watchedAnime.update(
+    resolveStoreKey(accountKey),
+    (stored) => {
+      const next = mutator(Array.isArray(stored?.items) ? stored.items : []);
+      return next && toDocument(next);
+    }
+  );
+  return sortWatchedAnime(saved?.items ?? []);
 }
 
-export async function readWatchedAnime(): Promise<WatchedAnimeItem[]> {
-  const file = await readRawFile();
-  return file.items;
+export async function readWatchedAnime(
+  accountKey?: string
+): Promise<WatchedAnimeItem[]> {
+  const stored = await getRepositories().watchedAnime.get(
+    resolveStoreKey(accountKey)
+  );
+  return Array.isArray(stored?.items) ? sortWatchedAnime(stored.items) : [];
 }
 
 export async function saveWatchedAnimeList(
-  items: WatchedAnimeItem[]
+  items: WatchedAnimeItem[],
+  accountKey?: string
 ): Promise<WatchedAnimeItem[]> {
-  return enqueueWrite(async () => writeRawFile(items));
+  return mutateItems(accountKey, () => items);
 }
 
-export async function addWatchedAnime(input: {
-  title: string;
-  status?: WatchedAnimeStatus;
-  rating?: string | null;
-  genre?: string | null;
-  rank?: number | null;
-  note?: string | null;
-  source?: "notion" | "manual";
-}): Promise<WatchedAnimeItem[]> {
+export async function addWatchedAnime(
+  input: {
+    title: string;
+    status?: WatchedAnimeStatus;
+    rating?: string | null;
+    genre?: string | null;
+    rank?: number | null;
+    note?: string | null;
+    source?: "notion" | "manual";
+  },
+  accountKey?: string
+): Promise<WatchedAnimeItem[]> {
   const cleanTitle = input.title.trim();
-  if (!cleanTitle) {
-    return readWatchedAnime();
-  }
+  if (!cleanTitle) return readWatchedAnime(accountKey);
 
-  return enqueueWrite(async () => {
-    const current = (await readRawFile()).items;
+  return mutateItems(accountKey, (current) => {
     const targetKey = normalizeTitleKey(cleanTitle);
     const existing = current.find(
       (item) => normalizeTitleKey(item.title) === targetKey
@@ -149,20 +120,19 @@ export async function addWatchedAnime(input: {
       addedAt: existing?.addedAt ?? new Date().toISOString(),
     };
 
-    const filtered = current.filter(
-      (item) => normalizeTitleKey(item.title) !== targetKey
-    );
-    return writeRawFile([nextItem, ...filtered]);
+    return [
+      nextItem,
+      ...current.filter((item) => normalizeTitleKey(item.title) !== targetKey),
+    ];
   });
 }
 
 export async function removeWatchedAnime(
-  id: string
+  id: string,
+  accountKey?: string
 ): Promise<WatchedAnimeItem[]> {
-  return enqueueWrite(async () => {
-    const current = (await readRawFile()).items;
+  return mutateItems(accountKey, (current) => {
     const next = current.filter((item) => item.id !== id);
-    if (next.length === current.length) return current;
-    return writeRawFile(next);
+    return next.length === current.length ? null : next;
   });
 }

@@ -1,23 +1,8 @@
-import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { getRepositories, SINGLETON_KEY } from "@/lib/storage";
+import type { YouTubeQuotaDocument } from "@/lib/storage/types";
 import type { YouTubeQuotaStatus } from "@/types/playlist";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const QUOTA_PATH = path.join(DATA_DIR, "youtube-quota.json");
-
 export const YOUTUBE_DAILY_QUOTA_LIMIT = 10_000;
-
-interface StoredQuotaRecord {
-  ptDate: string;
-  usedUnits: number;
-  exhausted: boolean;
-  searchCalls: number;
-  writeCalls: number;
-  readCalls: number;
-  cacheHits: number;
-  updatedAt: string;
-}
 
 function getPacificDateKey(date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -28,7 +13,7 @@ function getPacificDateKey(date = new Date()): string {
   }).format(date);
 }
 
-function getNextResetKstLabel(date = new Date()): string {
+export function getNextResetKstLabel(date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Los_Angeles",
     timeZoneName: "shortOffset",
@@ -43,14 +28,15 @@ function getNextResetKstLabel(date = new Date()): string {
     new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Seoul",
       hour: "2-digit",
-      hour12: false,
+      // hour12: false는 자정을 "24"로 돌려줘 0시대에 날짜가 하루 밀린다.
+      hourCycle: "h23",
     }).format(date)
   );
   const dayWord = currentKstHour < resetKstHour ? "오늘" : "내일";
   return `${dayWord} ${String(resetKstHour).padStart(2, "0")}:00 KST 초기화`;
 }
 
-function createEmptyRecord(ptDate: string): StoredQuotaRecord {
+function createEmptyRecord(ptDate: string): YouTubeQuotaDocument {
   return {
     ptDate,
     usedUnits: 0,
@@ -63,7 +49,7 @@ function createEmptyRecord(ptDate: string): StoredQuotaRecord {
   };
 }
 
-function toQuotaStatus(rec: StoredQuotaRecord): YouTubeQuotaStatus {
+function toQuotaStatus(rec: YouTubeQuotaDocument): YouTubeQuotaStatus {
   const remaining = rec.exhausted
     ? 0
     : Math.max(0, YOUTUBE_DAILY_QUOTA_LIMIT - rec.usedUnits);
@@ -82,51 +68,42 @@ function toQuotaStatus(rec: StoredQuotaRecord): YouTubeQuotaStatus {
   };
 }
 
-async function readQuotaRecord(): Promise<StoredQuotaRecord> {
+function normalizeRecord(
+  stored: Partial<YouTubeQuotaDocument> | null
+): YouTubeQuotaDocument {
   const todayPt = getPacificDateKey();
-  try {
-    const raw = await fs.readFile(QUOTA_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoredQuotaRecord>;
-    if (parsed.ptDate === todayPt) {
-      return {
-        ptDate: todayPt,
-        usedUnits: Math.max(0, Number(parsed.usedUnits) || 0),
-        exhausted: Boolean(parsed.exhausted),
-        searchCalls: Math.max(0, Number(parsed.searchCalls) || 0),
-        writeCalls: Math.max(0, Number(parsed.writeCalls) || 0),
-        readCalls: Math.max(0, Number(parsed.readCalls) || 0),
-        cacheHits: Math.max(0, Number(parsed.cacheHits) || 0),
-        updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-      };
+  if (stored?.ptDate !== todayPt) return createEmptyRecord(todayPt);
+  const count = (value: unknown) => Math.max(0, Number(value) || 0);
+  return {
+    ptDate: todayPt,
+    usedUnits: count(stored.usedUnits),
+    exhausted: Boolean(stored.exhausted),
+    searchCalls: count(stored.searchCalls),
+    writeCalls: count(stored.writeCalls),
+    readCalls: count(stored.readCalls),
+    cacheHits: count(stored.cacheHits),
+    updatedAt: stored.updatedAt ?? new Date().toISOString(),
+  };
+}
+
+async function mutateQuota(
+  mutator: (rec: YouTubeQuotaDocument) => void
+): Promise<YouTubeQuotaDocument> {
+  const saved = await getRepositories().youtubeQuota.update(
+    SINGLETON_KEY,
+    (stored) => {
+      const rec = normalizeRecord(stored);
+      mutator(rec);
+      rec.updatedAt = new Date().toISOString();
+      return rec;
     }
-  } catch {
-    // Missing or unreadable file -> initialize fresh for today
-  }
-  return createEmptyRecord(todayPt);
-}
-
-async function writeQuotaRecord(rec: StoredQuotaRecord): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${QUOTA_PATH}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(rec, null, 2), "utf8");
-  await fs.rename(tmp, QUOTA_PATH);
-}
-
-// Serialize concurrent writes from parallel YouTube fetches
-let writeChain: Promise<unknown> = Promise.resolve();
-
-function enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
-  const next = writeChain.then(fn, fn);
-  writeChain = next.then(
-    () => undefined,
-    () => undefined
   );
-  return next;
+  return normalizeRecord(saved);
 }
 
 export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
-  const rec = await readQuotaRecord();
-  return toQuotaStatus(rec);
+  const stored = await getRepositories().youtubeQuota.get(SINGLETON_KEY);
+  return toQuotaStatus(normalizeRecord(stored));
 }
 
 export async function recordYouTubeQuotaUsage(delta: {
@@ -134,8 +111,7 @@ export async function recordYouTubeQuotaUsage(delta: {
   category: "search" | "write" | "read";
 }): Promise<void> {
   if (delta.units <= 0) return;
-  await enqueueMutation(async () => {
-    const rec = await readQuotaRecord();
+  await mutateQuota((rec) => {
     rec.usedUnits += delta.units;
     if (delta.category === "search") rec.searchCalls += 1;
     else if (delta.category === "write") rec.writeCalls += 1;
@@ -143,41 +119,33 @@ export async function recordYouTubeQuotaUsage(delta: {
     if (rec.usedUnits >= YOUTUBE_DAILY_QUOTA_LIMIT) {
       rec.exhausted = true;
     }
-    rec.updatedAt = new Date().toISOString();
-    await writeQuotaRecord(rec);
   }).catch(() => undefined);
 }
 
 export async function recordYouTubeCacheHit(count = 1): Promise<void> {
   if (count <= 0) return;
-  await enqueueMutation(async () => {
-    const rec = await readQuotaRecord();
+  await mutateQuota((rec) => {
     rec.cacheHits += count;
-    rec.updatedAt = new Date().toISOString();
-    await writeQuotaRecord(rec);
   }).catch(() => undefined);
 }
 
 export async function markYouTubeQuotaExhausted(): Promise<void> {
-  await enqueueMutation(async () => {
-    const rec = await readQuotaRecord();
+  await mutateQuota((rec) => {
     rec.exhausted = true;
     rec.usedUnits = Math.max(rec.usedUnits, YOUTUBE_DAILY_QUOTA_LIMIT);
-    rec.updatedAt = new Date().toISOString();
-    await writeQuotaRecord(rec);
   }).catch(() => undefined);
 }
 
 export async function setManualYouTubeQuotaUsed(
   usedUnits: number
 ): Promise<YouTubeQuotaStatus> {
-  return enqueueMutation(async () => {
-    const rec = await readQuotaRecord();
-    const clamped = Math.max(0, Math.min(YOUTUBE_DAILY_QUOTA_LIMIT, Math.round(usedUnits)));
+  const rec = await mutateQuota((rec) => {
+    const clamped = Math.max(
+      0,
+      Math.min(YOUTUBE_DAILY_QUOTA_LIMIT, Math.round(usedUnits))
+    );
     rec.usedUnits = clamped;
     rec.exhausted = clamped >= YOUTUBE_DAILY_QUOTA_LIMIT;
-    rec.updatedAt = new Date().toISOString();
-    await writeQuotaRecord(rec);
-    return toQuotaStatus(rec);
   });
+  return toQuotaStatus(rec);
 }

@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { getValidSpotifySession, getValidYouTubeSession } from "@/lib/oauth";
+import {
+  readSessionCookie,
+  SPOTIFY_COOKIE_NAME,
+  YOUTUBE_COOKIE_NAME,
+} from "@/lib/oauth";
+import { isPublicDeployment } from "@/lib/server/deployment";
+import { resolveVisitorKey } from "@/lib/server/visitor";
+import { getRepositories, sanitizeStorageKey } from "@/lib/storage";
 import type {
   CustomPreset,
   GeneratedPlaylist,
@@ -12,39 +17,18 @@ import type {
   TasteProfile,
 } from "@/types/playlist";
 
-function getDataRoot(): string {
-  return path.join(process.cwd(), ".data", "users");
-}
-
-const accountWriteChains = new Map<string, Promise<unknown>>();
-
-function enqueueAccountMutation<T>(
-  accountKey: string,
-  fn: () => Promise<T>
-): Promise<T> {
-  const safeKey = sanitizeKey(accountKey);
-  const prev = accountWriteChains.get(safeKey) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  const settled = next.then(
-    () => undefined,
-    () => undefined
-  );
-  accountWriteChains.set(safeKey, settled);
-  return next;
-}
-
-function sanitizeKey(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
-}
+export const LOCAL_ACCOUNT_KEY = "local_default";
 
 export async function resolveUserAccountKey(): Promise<string> {
+  // 누구인지는 암호화된 쿠키로 충분하다. 토큰 갱신에 묶어 두면 Google이 잠깐
+  // 응답하지 않을 때 다른 계정의 보관함이 열린다.
   const [ytSession, spSession] = await Promise.all([
-    getValidYouTubeSession(),
-    getValidSpotifySession(),
+    readSessionCookie(YOUTUBE_COOKIE_NAME),
+    readSessionCookie(SPOTIFY_COOKIE_NAME),
   ]);
 
   if (ytSession?.accountId) {
-    return `yt_${sanitizeKey(ytSession.accountId)}`;
+    return `yt_${sanitizeStorageKey(ytSession.accountId)}`;
   }
   if (ytSession?.displayName) {
     const hash = crypto
@@ -55,13 +39,9 @@ export async function resolveUserAccountKey(): Promise<string> {
     return `yt_${hash}`;
   }
   if (spSession?.accountId) {
-    return `sp_${sanitizeKey(spSession.accountId)}`;
+    return `sp_${sanitizeStorageKey(spSession.accountId)}`;
   }
-  return "local_default";
-}
-
-function getUserFilePath(accountKey: string): string {
-  return path.join(getDataRoot(), `${sanitizeKey(accountKey)}.json`);
+  return isPublicDeployment() ? resolveVisitorKey() : LOCAL_ACCOUNT_KEY;
 }
 
 function createEmptyUserData(accountKey: string): StoredUserData {
@@ -77,64 +57,57 @@ function createEmptyUserData(accountKey: string): StoredUserData {
   };
 }
 
+function normalizeUserData(
+  accountKey: string,
+  stored: Partial<StoredUserData> | null
+): StoredUserData {
+  if (!stored) return createEmptyUserData(accountKey);
+  const list = <T>(value: T[] | undefined): T[] =>
+    Array.isArray(value) ? value : [];
+  return {
+    accountKey,
+    updatedAt: stored.updatedAt ?? new Date().toISOString(),
+    tasteProfile: stored.tasteProfile ?? null,
+    lastPlaylist: stored.lastPlaylist ?? null,
+    playlistHistory: list(stored.playlistHistory),
+    customPresets: list(stored.customPresets),
+    manualKnownTracks: list(stored.manualKnownTracks),
+    anilistUsername:
+      typeof stored.anilistUsername === "string"
+        ? stored.anilistUsername
+        : null,
+  };
+}
+
 export async function readUserData(
   accountKey?: string
 ): Promise<StoredUserData> {
   const key = accountKey ?? (await resolveUserAccountKey());
-  const filePath = getUserFilePath(key);
-
-  try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoredUserData>;
-    return {
-      accountKey: key,
-      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-      tasteProfile: parsed.tasteProfile ?? null,
-      lastPlaylist: parsed.lastPlaylist ?? null,
-      playlistHistory: Array.isArray(parsed.playlistHistory)
-        ? parsed.playlistHistory
-        : [],
-      customPresets: Array.isArray(parsed.customPresets)
-        ? parsed.customPresets
-        : [],
-      manualKnownTracks: Array.isArray(parsed.manualKnownTracks)
-        ? parsed.manualKnownTracks
-        : [],
-      anilistUsername:
-        typeof parsed.anilistUsername === "string"
-          ? parsed.anilistUsername
-          : null,
-    };
-  } catch {
-    return createEmptyUserData(key);
-  }
+  return normalizeUserData(key, await getRepositories().users.get(key));
 }
 
-async function writeUserData(data: StoredUserData): Promise<StoredUserData> {
-  await fs.mkdir(getDataRoot(), { recursive: true });
-  const filePath = getUserFilePath(data.accountKey);
-  const tmpPath = `${filePath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  const next: StoredUserData = {
-    ...data,
-    updatedAt: new Date().toISOString(),
-  };
-
-  await fs.writeFile(tmpPath, JSON.stringify(next, null, 2), "utf8");
-  await fs.rename(tmpPath, filePath);
-  return next;
+/** null을 반환하는 mutator는 "바뀐 것 없음"을 뜻하며 파일을 쓰지 않는다. */
+async function mutateUserData(
+  accountKey: string | undefined,
+  mutator: (current: StoredUserData) => StoredUserData | null
+): Promise<StoredUserData> {
+  const key = accountKey ?? (await resolveUserAccountKey());
+  const saved = await getRepositories().users.update(key, (stored) => {
+    const next = mutator(normalizeUserData(key, stored));
+    return next && { ...next, updatedAt: new Date().toISOString() };
+  });
+  return normalizeUserData(key, saved);
 }
 
 export async function saveUserTasteProfile(
   tasteProfile: TasteProfile | null,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
-    return writeUserData({
+  return mutateUserData(accountKey, (current) => {
+    return {
       ...current,
       tasteProfile,
-    });
+    };
   });
 }
 
@@ -143,13 +116,11 @@ export const MAX_UNPINNED_HISTORY = 50;
 export async function hasOtherAccountFiles(
   currentKey: string
 ): Promise<boolean> {
-  try {
-    const files = await fs.readdir(getDataRoot());
-    const ownFile = `${sanitizeKey(currentKey)}.json`;
-    return files.some((name) => name.endsWith(".json") && name !== ownFile);
-  } catch {
-    return false;
-  }
+  const ownKey = sanitizeStorageKey(currentKey);
+  const keys = await getRepositories()
+    .users.listKeys()
+    .catch(() => []);
+  return keys.some((key) => key !== ownKey);
 }
 
 function capPlaylistHistory(
@@ -171,10 +142,7 @@ export async function saveUserLastPlaylist(
     sourceRequest?: Omit<PlaylistGenerateRequest, "tasteProfile">;
   }
 ): Promise<StoredUserData> {
-  const key = options?.accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
-
+  return mutateUserData(options?.accountKey, (current) => {
     let nextHistory = current.playlistHistory;
     if (playlist && options?.appendHistory) {
       const entry: PlaylistHistoryEntry = {
@@ -191,11 +159,11 @@ export async function saveUserLastPlaylist(
       nextHistory = capPlaylistHistory([entry, ...current.playlistHistory]);
     }
 
-    return writeUserData({
+    return {
       ...current,
       lastPlaylist: playlist,
       playlistHistory: nextHistory,
-    });
+    };
   });
 }
 
@@ -204,9 +172,7 @@ export async function toggleUserPlaylistHistoryPin(
   pinned?: boolean,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
+  return mutateUserData(accountKey, (current) => {
     let found = false;
     const nextHistory = current.playlistHistory.map((entry) => {
       if (entry.id !== entryId) return entry;
@@ -216,11 +182,11 @@ export async function toggleUserPlaylistHistoryPin(
         pinned: typeof pinned === "boolean" ? pinned : !entry.pinned,
       };
     });
-    if (!found) return current;
-    return writeUserData({
+    if (!found) return null;
+    return {
       ...current,
       playlistHistory: nextHistory,
-    });
+    };
   });
 }
 
@@ -229,20 +195,20 @@ export async function restoreUserPlaylistHistoryEntry(
   index?: number,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
-    const filtered = current.playlistHistory.filter((item) => item.id !== entry.id);
+  return mutateUserData(accountKey, (current) => {
+    const filtered = current.playlistHistory.filter(
+      (item) => item.id !== entry.id
+    );
     const insertAt =
       typeof index === "number" && index >= 0 && index <= filtered.length
         ? index
         : 0;
     const nextHistory = [...filtered];
     nextHistory.splice(insertAt, 0, entry);
-    return writeUserData({
+    return {
       ...current,
       playlistHistory: capPlaylistHistory(nextHistory),
-    });
+    };
   });
 }
 
@@ -250,13 +216,11 @@ export async function saveUserCustomPresets(
   customPresets: CustomPreset[],
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
-    return writeUserData({
+  return mutateUserData(accountKey, (current) => {
+    return {
       ...current,
       customPresets: customPresets.slice(0, 15),
-    });
+    };
   });
 }
 
@@ -264,19 +228,17 @@ export async function removeUserPlaylistHistoryEntry(
   entryId: string,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
+  return mutateUserData(accountKey, (current) => {
     const nextHistory = current.playlistHistory.filter(
       (entry) => entry.id !== entryId
     );
     if (nextHistory.length === current.playlistHistory.length) {
-      return current;
+      return null;
     }
-    return writeUserData({
+    return {
       ...current,
       playlistHistory: nextHistory,
-    });
+    };
   });
 }
 
@@ -284,20 +246,21 @@ export async function saveUserAniListUsername(
   anilistUsername: string | null,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
-    return writeUserData({
+  return mutateUserData(accountKey, (current) => {
+    return {
       ...current,
       anilistUsername: anilistUsername?.trim() ? anilistUsername.trim() : null,
-    });
+    };
   });
 }
 
 function normalizeKnownTitle(raw: string): string {
   return raw
     .toLowerCase()
-    .replace(/[\s\-_'"`~!@#$%^&*+=[\]{}();:,.<>?/\\|！？・〜～『』「」【】（）()]/g, "");
+    .replace(
+      /[\s\-_'"`~!@#$%^&*+=[\]{}();:,.<>?/\\|！？・〜～『』「」【】（）()]/g,
+      ""
+    );
 }
 
 export async function toggleUserManualKnownTrack(
@@ -305,9 +268,7 @@ export async function toggleUserManualKnownTrack(
   known: boolean,
   accountKey?: string
 ): Promise<StoredUserData> {
-  const key = accountKey ?? (await resolveUserAccountKey());
-  return enqueueAccountMutation(key, async () => {
-    const current = await readUserData(key);
+  return mutateUserData(accountKey, (current) => {
     const existing = current.manualKnownTracks ?? [];
     const targetNorm = normalizeKnownTitle(track.rawTitle);
 
@@ -315,7 +276,10 @@ export async function toggleUserManualKnownTrack(
       if (track.videoId && item.videoId && track.videoId === item.videoId) {
         return true;
       }
-      return targetNorm.length >= 2 && normalizeKnownTitle(item.rawTitle) === targetNorm;
+      return (
+        targetNorm.length >= 2 &&
+        normalizeKnownTitle(item.rawTitle) === targetNorm
+      );
     };
 
     let nextList: KnownTrackItem[];
@@ -326,9 +290,9 @@ export async function toggleUserManualKnownTrack(
       nextList = existing.filter((item) => !matchesTrack(item));
     }
 
-    return writeUserData({
+    return {
       ...current,
       manualKnownTracks: nextList,
-    });
+    };
   });
 }
