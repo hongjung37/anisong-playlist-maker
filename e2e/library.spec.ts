@@ -73,6 +73,52 @@ test("보관함에서 예전 셋리를 찾아 열고, 고정하고, 지웠다 �
   await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(first.title);
 });
 
+test("교체를 기다리다 다른 셋리를 열면, 늦게 온 곡이 섞이지 않는다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  const first = { title: await titleValue(page), tracks: await trackTitles(page) };
+  await createAnother(page);
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/playlist/reroll", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openRowMenu(rowAt(page, 0));
+  await page.getByRole("button", { name: "다른 곡으로 바로 교체" }).click();
+  await openArchive(page);
+  await waitForSave(page, () =>
+    historyItems(page).filter({ hasText: first.title }).getByText(first.title).click()
+  );
+  expect(await trackTitles(page)).toEqual(first.tracks);
+
+  const replaced = page.waitForResponse("**/api/playlist/reroll");
+  release();
+  await (await replaced).finished();
+  // 늦은 응답이 화면이나 저장된 셋리를 바꾸는지 저장 대기 시간보다 오래 본다.
+  await page.waitForTimeout(800);
+  expect(await trackTitles(page)).toEqual(first.tracks);
+  await page.reload();
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(first.title);
+  expect(await trackTitles(page)).toEqual(first.tracks);
+});
+
+test("교체를 기다리는 동안 보관함을 보고 와도 교체된다", async ({ page }) => {
+  await createSetlist(page);
+  await page.route("**/api/playlist/reroll", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await openRowMenu(rowAt(page, 0));
+  await page.getByRole("button", { name: "다른 곡으로 바로 교체" }).click();
+  await openArchive(page);
+  await expect(toast(page)).toContainText("교체됨");
+  await page.getByRole("button", { name: "셋리", exact: true }).click();
+  await expect(rowAt(page, 0)).toContainText("交換");
+});
+
 test("조건을 프리셋으로 저장해 다시 쓴다", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "질주감 / 열혈" }).click();

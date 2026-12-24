@@ -123,7 +123,7 @@
 - **Framework**: Next.js `16.4.6` (App Router, `cacheComponents`), React `19.3.0`, TypeScript `5`
 - **Styling / UI**: Tailwind CSS `4.3.3`, `lucide-react`
 - **AI / Validation**: `@google/genai` (`gemini-helium`), `zod`
-- **Testing**: Vitest `4` (`npm test`)
+- **Testing**: Vitest `4` (`npm test`), Playwright (`npm run e2e`)
 - **External APIs**: AniList GraphQL API, Google Gemini API, YouTube Data API v3 & YouTube IFrame Player API, Spotify Web API
 
 ---
@@ -224,6 +224,9 @@ Windows PowerShell에서는 `Copy-Item .env.example .env.local`을 사용할 수
 - `npm run typecheck`: 타입 검사
 - `npm run check`: 타입, 린트, 테스트, 빌드를 한 번에 실행
 - `npm test`: Vitest 단위 테스트 실행 (`npm run test:watch`로 감시 모드)
+- `npm run e2e`: Playwright E2E. 처음 한 번은 `npx playwright install chromium`이 필요
+
+E2E는 Gemini, YouTube, Spotify, AniList 응답을 흉내 내므로 키와 할당량을 쓰지 않습니다. 빌드는 `.next-e2e`, 데이터는 `.e2e-data`에 두고 43170·43171번 포트를 써서, 실행 중인 앱과 `.data`를 건드리지 않습니다. 앱을 고친 뒤에는 `npm run e2e:build`를 다시 해야 `npm run e2e:run`에 반영됩니다.
 
 ### 3. 환경 변수 설정 (`.env.local`)
 
