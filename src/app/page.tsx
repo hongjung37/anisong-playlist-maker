@@ -42,6 +42,32 @@ const LEGACY_TASTE_KEY = "anitune_taste_profile_v1";
 const LEGACY_PLAYLIST_KEY = "anitune_last_playlist_v1";
 
 const KEEPALIVE_MAX_BYTES = 60_000;
+/** 떠나면서 보내지 못한 긴 셋리. 같은 탭에서 다시 열면 이어서 저장한다. */
+const UNSENT_KEY = "anitune_unsent_state_v1";
+
+function writeUnsent(body: string | null) {
+  try {
+    if (body === null) window.sessionStorage.removeItem(UNSENT_KEY);
+    else window.sessionStorage.setItem(UNSENT_KEY, body);
+  } catch {
+    // 저장 공간을 막아 둔 브라우저
+  }
+}
+
+async function resendUnsent() {
+  try {
+    const body = window.sessionStorage.getItem(UNSENT_KEY);
+    if (!body) return;
+    const res = await fetch("/api/user/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    if (res.ok || res.status === 400) writeUnsent(null);
+  } catch {
+    // 연결되면 다음에 다시 보낸다.
+  }
+}
 
 type ActiveView = "setlist" | "archive";
 
@@ -146,41 +172,56 @@ export default function HomePage() {
     setToast({ id: toastSeqRef.current, ...next });
   }, []);
 
+  /** 남은 수정이 없거나 모두 저장했으면 true */
   const saveNow = useCallback(async (options?: { leaving?: boolean }) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     const unsaved = unsavedRef.current;
-    if (!unsaved) return;
+    if (!unsaved) return true;
     const body = JSON.stringify({
       lastPlaylist: unsaved.playlist,
       opensAnotherPlaylist: unsaved.opensAnotherPlaylist,
     });
+    // 페이지를 떠난 뒤에도 전송을 마친다. 브라우저가 64KB까지만 받아 주므로
+    // 더 긴 셋리는 이 탭에 적어 두고 다시 열 때 보낸다.
+    const keepalive =
+      options?.leaving && new Blob([body]).size < KEEPALIVE_MAX_BYTES;
+    if (options?.leaving && !keepalive) writeUnsent(body);
     try {
       const res = await fetch("/api/user/state", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body,
-        // 페이지를 떠난 뒤에도 전송을 마친다. 브라우저가 64KB까지만 받아 준다.
-        keepalive:
-          options?.leaving && new Blob([body]).size < KEEPALIVE_MAX_BYTES,
+        keepalive,
       });
-      if (res.ok && unsavedRef.current === unsaved) unsavedRef.current = null;
+      if (res.ok && unsavedRef.current === unsaved) {
+        unsavedRef.current = null;
+        writeUnsent(null);
+      }
       if (res.ok && unsaved.opensAnotherPlaylist && !options?.leaving) {
         const { playlistHistory: history } =
           (await res.json()) as StoredUserData;
         setPlaylistHistory(history);
       }
       setSaveFailed(!res.ok);
+      return res.ok;
     } catch {
       setSaveFailed(true);
+      return false;
     }
   }, []);
 
   // 고친 직후 새로고침하거나 로그인하러 떠나면 기다리던 저장이 사라진다.
   useEffect(() => {
     const onPageHide = () => void saveNow({ leaving: true });
+    // 뒤로 가기로 화면이 그대로 돌아오면 끊긴 저장을 다시 보낸다.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void saveNow();
+    };
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       void saveNow({ leaving: true });
     };
   }, [saveNow]);
@@ -295,6 +336,7 @@ export default function HomePage() {
         window.history.replaceState({}, "", "/");
       }
 
+      await resendUnsent();
       if (active) await fetchAuthAndUserState();
     }
 
@@ -430,26 +472,37 @@ export default function HomePage() {
   };
 
   /** 이미 있는 다른 셋리를 연다. 보던 셋리의 마지막 수정부터 저장한다. */
-  const openPlaylist = (next: GeneratedPlaylist) => {
-    const previousSaved = saveNow();
+  const openPlaylist = async (
+    next: GeneratedPlaylist,
+    matchesQueue: boolean
+  ) => {
+    // 저장하지 못한 채 넘어가면 방금 고친 내용이 사라진다.
+    // 저장하는 사이 또 고쳤으면 한 번 더 보낸다.
+    if (!(await saveNow()) || !(await saveNow())) {
+      showToast({
+        message:
+          "고친 내용을 저장하지 못해 다른 셋리를 열지 않았습니다. 연결을 확인하고 다시 눌러 주세요.",
+      });
+      return;
+    }
     startNewEditor();
     setPlaylist(next);
+    setQueueMatchesViewed(matchesQueue);
+    setActiveView("setlist");
     unsavedRef.current = { playlist: next, opensAnotherPlaylist: true };
-    void previousSaved.then(() => saveNow());
+    void saveNow();
   };
 
   const openHistoryPlaylist = (next: GeneratedPlaylist) => {
-    setQueueMatchesViewed(isSameSetlist(next, playingPlaylistSnapshot));
-    openPlaylist(next);
-    setActiveView("setlist");
+    void openPlaylist(next, isSameSetlist(next, playingPlaylistSnapshot));
   };
 
   const handleReturnToPlayingSetlist = () => {
     if (playingPlaylistSnapshot && !queueMatchesViewed) {
-      openPlaylist(playingPlaylistSnapshot);
-      setQueueMatchesViewed(true);
+      void openPlaylist(playingPlaylistSnapshot, true);
+    } else {
+      setActiveView("setlist");
     }
-    setActiveView("setlist");
   };
 
   const handleSelectTrackFromWorkspace = (trackId: string) => {
@@ -511,12 +564,18 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "togglePin", id: entryId }),
       });
-      if (res.ok) {
-        const updated = (await res.json()) as StoredUserData;
-        setPlaylistHistory(updated.playlistHistory ?? []);
-      }
-    } catch {
-      // Ignore
+      const data = (await res.json()) as StoredUserData & { error?: string };
+      if (!res.ok) throw new Error(data.error);
+      setPlaylistHistory(data.playlistHistory ?? []);
+    } catch (err) {
+      setPlaylistHistory((prev) =>
+        prev.map((e) => (e.id === entryId ? { ...e, pinned: !e.pinned } : e))
+      );
+      showToast({
+        message:
+          (err instanceof Error && err.message) ||
+          "고정하지 못했습니다. 연결을 확인해 주세요.",
+      });
     }
   };
 
@@ -573,6 +632,7 @@ export default function HomePage() {
   }: GeneratedPlaylist & { playlistHistory?: PlaylistHistoryEntry[] }) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     unsavedRef.current = null;
+    writeUnsent(null);
     setQueueMatchesViewed(false);
     startNewEditor();
     setPlaylist(generated);

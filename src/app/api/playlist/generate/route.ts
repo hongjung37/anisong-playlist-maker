@@ -7,7 +7,10 @@ import {
   ThemeTypeSchema,
 } from "@/lib/schemas";
 import { apiErrorResponse, toPublicMessage } from "@/lib/server/errors";
-import { enforceRateLimit } from "@/lib/server/rate-limit";
+import {
+  enforceRateLimit,
+  enforceVisitorAiLimit,
+} from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import {
   createYouTubeSearchGuard,
@@ -344,6 +347,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    enforceVisitorAiLimit(request.headers);
     const wantsStream =
       request.headers.get("accept")?.includes("application/x-ndjson") ||
       request.nextUrl.searchParams.get("stream") === "1";

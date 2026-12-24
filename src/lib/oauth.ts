@@ -18,6 +18,7 @@ export interface OAuthSession {
 export const YOUTUBE_COOKIE_NAME = "anitune_yt_session";
 export const SPOTIFY_COOKIE_NAME = "anitune_sp_session";
 export const OAUTH_STATE_COOKIE_NAME = "anitune_oauth_state";
+const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 14;
 
 function getSecret(): Buffer {
   const raw =
@@ -73,7 +74,12 @@ export async function readSessionCookie(
   const store = await cookies();
   const value = store.get(name)?.value;
   if (!value) return null;
-  return decryptPayload<OAuthSession>(value);
+  const session = decryptPayload<OAuthSession>(value);
+  // 브라우저는 14일 뒤 쿠키를 지우지만, 따로 복사해 둔 쿠키는 남는다.
+  // 쓸 때마다 토큰과 함께 새로 발급하므로 그보다 오래된 것은 받지 않는다.
+  const isExpired =
+    session && Date.now() > session.expiresAt + SESSION_MAX_AGE_SEC * 1000;
+  return isExpired ? null : session;
 }
 
 export async function writeSessionCookie(
@@ -86,7 +92,7 @@ export async function writeSessionCookie(
     sameSite: "lax",
     secure: shouldUseSecureCookies(),
     path: "/",
-    maxAge: 60 * 60 * 24 * 14, // 14 days
+    maxAge: SESSION_MAX_AGE_SEC,
   });
 }
 

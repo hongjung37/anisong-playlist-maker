@@ -193,6 +193,7 @@ async function youtube(url, method, headers, body) {
   }
   if (resource === "search") {
     const q = url.searchParams.get("q") ?? "";
+    if (q.includes("E2E_NO_VIDEO")) return json({ items: [] });
     const id = videoIdFor(q);
     return json({
       items: [0, 1, 2].map((n) => ({

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as youtubeCallback } from "@/app/api/auth/youtube/callback/route";
 import { PUT as putState } from "@/app/api/user/state/route";
-import { createOAuthState } from "@/lib/oauth";
+import { createOAuthState, encryptPayload } from "@/lib/oauth";
 import {
   readUserData,
   resolveUserAccountKey,
@@ -24,6 +24,7 @@ import { makePlaylist, makeTrack } from "./helpers";
 let jar = new Map<string, string>();
 
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
   cookies: async () => ({
     get: (name: string) =>
       jar.has(name) ? { name, value: jar.get(name) } : undefined,
@@ -168,6 +169,60 @@ describe("로그인할 때 방문자 데이터 옮기기", () => {
     await login();
     expect((await readUserData(ACCOUNT)).playlistHistory).toHaveLength(1);
     expect((await readUserData(visitor)).playlistHistory).toEqual([]);
+  });
+});
+
+describe("보고 있던 셋리는 로그인한 뒤에도 이어진다", () => {
+  const LOCAL = "local_default";
+  beforeEach(async () => void (await getRepositories().users.delete(LOCAL)));
+
+  it("로컬 모드에서는 원래 보관함을 두고 복사한다", async () => {
+    vi.stubEnv("ANITUNE_MODE", "local");
+    await saveUserLastPlaylist(titled("다른 셋리"), {
+      appendHistory: true,
+      accountKey: LOCAL,
+    });
+    await saveUserLastPlaylist(titled("보던 셋리"), {
+      appendHistory: true,
+      accountKey: LOCAL,
+    });
+    await saveUserLastPlaylist(titled("계정 셋리"), {
+      appendHistory: false,
+      accountKey: ACCOUNT,
+    });
+    await login();
+
+    const account = await readUserData(ACCOUNT);
+    expect(account.lastPlaylist?.title).toBe("보던 셋리");
+    expect(account.playlistHistory.map((e) => e.title).sort()).toEqual(
+      ["보던 셋리", "계정 셋리"].sort()
+    );
+    logout();
+    const local = await readUserData(LOCAL);
+    expect(local.lastPlaylist?.title).toBe("보던 셋리");
+    expect(local.playlistHistory).toHaveLength(2);
+
+    await login();
+    expect((await readUserData(ACCOUNT)).playlistHistory).toHaveLength(2);
+  });
+
+  it("Spotify로 쓰다가 YouTube를 연결해도 이어진다", async () => {
+    jar.set(
+      "anitune_sp_session",
+      encryptPayload({
+        accessToken: "s",
+        expiresAt: Date.now() + 3_600_000,
+        accountId: "sp-user",
+      })
+    );
+    await saveUserLastPlaylist(titled("스포티파이에서 만든 셋리"), {
+      appendHistory: true,
+      accountKey: "sp_sp-user",
+    });
+    await login();
+    const account = await readUserData(ACCOUNT);
+    expect(account.lastPlaylist?.title).toBe("스포티파이에서 만든 셋리");
+    expect(account.playlistHistory).toHaveLength(1);
   });
 });
 

@@ -20,6 +20,7 @@ vi.mock("@google/genai", () => ({
   },
 }));
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
   cookies: async () => ({ get: () => undefined, set: () => undefined }),
 }));
 

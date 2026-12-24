@@ -508,6 +508,7 @@ export function TrackRow({
               type="text"
               value={customHint}
               onChange={(e) => setCustomHint(e.target.value)}
+              maxLength={300}
               placeholder="직접 요청 (예: 여성 보컬 밴드곡으로)"
               className="min-w-0 flex-1 rounded-[2px] border border-hairline bg-paper px-2.5 py-1.5 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
             />

@@ -25,8 +25,12 @@ export const RATE_LIMITS = {
   card: { name: "card", limit: 60, windowMs: 10 * MINUTE },
   resolve: { name: "resolve", limit: 120, windowMs: HOUR },
   library: { name: "library", limit: 30, windowMs: HOUR },
-  search: { name: "search", limit: 60, windowMs: MINUTE },
+  // AniList는 서버 전체에 분당 90회까지 답한다. 한 사람이 다 쓰지 못하게 한다.
+  search: { name: "search", limit: 30, windowMs: MINUTE },
   write: { name: "write", limit: 240, windowMs: 10 * MINUTE },
+  read: { name: "read", limit: 600, windowMs: 10 * MINUTE },
+  /** 쿠키를 지우며 보관함 파일을 계속 새로 만드는 것을 막는다. */
+  newVisitor: { name: "new-visitor", limit: 30, windowMs: HOUR },
 } satisfies Record<string, RateLimitRule>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;
@@ -50,7 +54,10 @@ export class MemoryRateLimiter {
   consume(
     rule: RateLimitRule,
     subject: string,
-    now = Date.now()
+    now = Date.now(),
+    cost = 1,
+    /** 쓸 수 있는지만 보고 세지 않는다. */
+    checkOnly = false
   ): { allowed: boolean; retryAfterSec: number } {
     const key = `${rule.name}:${subject}`;
     const offset = rule.resetsAtMidnightOffsetMs ?? 0;
@@ -73,7 +80,7 @@ export class MemoryRateLimiter {
 
     const elapsed = (now - windowStart) / rule.windowMs;
     const estimated = bucket.count + bucket.previousCount * (1 - elapsed);
-    if (estimated >= rule.limit) {
+    if (estimated + cost - 1 >= rule.limit) {
       return {
         allowed: false,
         retryAfterSec: Math.max(
@@ -82,7 +89,7 @@ export class MemoryRateLimiter {
         ),
       };
     }
-    bucket.count += 1;
+    if (!checkOnly) bucket.count += cost;
     return { allowed: true, retryAfterSec: 0 };
   }
 
@@ -172,8 +179,24 @@ export function getClientAddress(headers: Headers): string {
   return toNetworkKey(chain[Math.max(0, chain.length - hops)]);
 }
 
-export function consumeVisitorLimit(headers: Headers, rule: RateLimitRule) {
-  return getLimiter().consume(rule, getClientAddress(headers));
+/** 계정을 함께 주면 주소를 바꿔 가며 쓰는 계정도 같은 한도에 걸린다. */
+export function consumeVisitorLimit(
+  headers: Headers,
+  rule: RateLimitRule,
+  options: { cost?: number; accountKey?: string } = {}
+): { allowed: boolean; retryAfterSec: number } {
+  const limiter = getLimiter();
+  const now = Date.now();
+  const address = getClientAddress(headers);
+  if (options.accountKey) {
+    const account = `account:${options.accountKey}`;
+    // 한쪽에서 막힌 요청이 다른 쪽 한도를 깎으면, 같은 회선의 다른 사람이 손해 본다.
+    const byAddress = limiter.consume(rule, address, now, options.cost, true);
+    if (!byAddress.allowed) return byAddress;
+    const byAccount = limiter.consume(rule, account, now, options.cost);
+    if (!byAccount.allowed) return byAccount;
+  }
+  return limiter.consume(rule, address, now, options.cost);
 }
 
 function getDailyAiLimit(): number {
@@ -196,6 +219,27 @@ export function enforceRateLimit(headers: Headers, name: RateLimitName): void {
     throw new PublicError(
       `요청이 너무 잦습니다. 약 ${formatWait(result.retryAfterSec)} 뒤에 다시 시도해 주세요.`,
       { status: 429, retryAfterSec: result.retryAfterSec }
+    );
+  }
+}
+
+/** 한 방문자가 하루 AI 상한에서 쓸 수 있는 몫 */
+const VISITOR_AI_SHARE = 0.2;
+
+/** 한 사람이 서비스 전체의 하루 상한을 혼자 다 쓰지 못하게 한다. */
+export function enforceVisitorAiLimit(headers: Headers): void {
+  if (!isPublicDeployment()) return;
+
+  const visitor = consumeVisitorLimit(headers, {
+    name: "ai-daily",
+    limit: Math.max(1, Math.floor(getDailyAiLimit() * VISITOR_AI_SHARE)),
+    windowMs: 24 * HOUR,
+    resetsAtMidnightOffsetMs: 9 * HOUR,
+  });
+  if (!visitor.allowed) {
+    throw new PublicError(
+      "오늘 쓸 수 있는 AI 선곡을 모두 썼습니다. 내일 다시 만들 수 있습니다.",
+      { status: 429, retryAfterSec: visitor.retryAfterSec }
     );
   }
 }

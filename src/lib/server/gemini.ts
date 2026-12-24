@@ -156,7 +156,6 @@ function seconds(ms: number): string {
 export async function requestGeminiJson<T>(
   params: GeminiJsonParams<T>
 ): Promise<T> {
-  enforceDailyAiLimit();
   // SDK는 서버가 바쁘면 알아서 여러 번 다시 보낸다. 실제로 나간 횟수를 센다.
   let httpStatuses: Array<number | string> = [];
   const ai = new GoogleGenAI({
@@ -177,6 +176,8 @@ export async function requestGeminiJson<T>(
   let lastProblem: unknown;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    // 형식이 틀려 다시 묻는 것도 비용이 드는 호출이다.
+    enforceDailyAiLimit();
     const startedAt = Date.now();
     httpStatuses = [];
     const describeCall = () =>

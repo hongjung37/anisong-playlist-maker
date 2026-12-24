@@ -58,6 +58,9 @@ const FAMILIARITY_STEPS: Array<{
   },
 ];
 
+/** 서버가 한 번에 읽어 주는 재생목록 수 */
+const MAX_SOURCES = 10;
+
 interface TasteProfilePanelProps {
   authStatus: AuthStatus | null;
   tasteProfile: TasteProfile | null;
@@ -81,7 +84,8 @@ export function TasteProfilePanel({
 }: TasteProfilePanelProps) {
   const [playlists, setPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>(
-    () => tasteProfile?.selectedSources.map((s) => s.id) ?? []
+    () =>
+      tasteProfile?.selectedSources.slice(0, MAX_SOURCES).map((s) => s.id) ?? []
   );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -116,7 +120,9 @@ export function TasteProfilePanel({
       setPlaylists(list);
       setPickerOpen(true);
 
-      const savedIds = tasteProfile?.selectedSources.map((s) => s.id) ?? [];
+      const savedIds =
+        tasteProfile?.selectedSources.slice(0, MAX_SOURCES).map((s) => s.id) ??
+        [];
       if (selectedIds.length === 0) {
         if (savedIds.length > 0) {
           setSelectedIds(savedIds);
@@ -136,7 +142,11 @@ export function TasteProfilePanel({
 
   const togglePlaylistId = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length < MAX_SOURCES
+          ? [...prev, id]
+          : prev
     );
   };
 
@@ -156,10 +166,9 @@ export function TasteProfilePanel({
       const sourcesPayload =
         chosen.length > 0
           ? chosen.map((p) => ({ id: p.id, title: p.title }))
-          : tasteProfile?.selectedSources.map((s) => ({
-              id: s.id,
-              title: s.title,
-            })) ?? [];
+          : tasteProfile?.selectedSources
+              .slice(0, MAX_SOURCES)
+              .map((s) => ({ id: s.id, title: s.title })) ?? [];
 
       if (sourcesPayload.length === 0) {
         throw new Error("먼저 YouTube 플리 목록을 불러와 선택해 주세요.");
@@ -509,7 +518,7 @@ export function TasteProfilePanel({
           {pickerOpen && playlists.length > 0 && (
             <div className="rounded-md border border-hairline-strong bg-sheet-muted p-3">
               <div className="mb-2 flex items-center justify-between text-xs font-semibold text-ink">
-                <span>분석에 반영할 플리 선택 (최대 500곡)</span>
+                <span>분석에 반영할 플리 선택 (최대 {MAX_SOURCES}개, 500곡)</span>
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
@@ -527,7 +536,7 @@ export function TasteProfilePanel({
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs transition ${
                         checked
                           ? "border-cobalt bg-cobalt-soft text-ink"
-                          : "border-hairline bg-sheet text-ink-soft hover:border-hairline-strong"
+                          : "border-hairline bg-sheet text-ink-soft hover:border-hairline-strong has-disabled:cursor-not-allowed has-disabled:opacity-45"
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
@@ -543,6 +552,7 @@ export function TasteProfilePanel({
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={!checked && selectedIds.length >= MAX_SOURCES}
                           onChange={() => togglePlaylistId(pl.id)}
                           className="sr-only"
                         />

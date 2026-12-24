@@ -331,7 +331,7 @@ function targetEnergy(role: ArcRole, progress: number): number {
 
 /**
  * 곡을 바꾸지 않고 순서만 다듬어 오프닝 → 빌드업 → 피크 → 감정 전환 → 앵콜
- * 곡선에 맞춘다. 같은 입력이면 항상 같은 결과가 나온다.
+ * 곡선에 맞춘다. 곡이 같으면 지금 순서와 상관없이 항상 같은 결과가 나온다.
  */
 export function arrangeByArc(tracks: PlaylistTrack[]): PlaylistTrack[] {
   if (tracks.length < 3) return ensureSections(tracks);
@@ -350,8 +350,9 @@ export function arrangeByArc(tracks: PlaylistTrack[]): PlaylistTrack[] {
   // 목표와 실제의 차이 합을 가장 작게 하는 배정은 양쪽을 정렬해 짝짓는 것이다.
   const slotsByTarget = [...slots].sort((a, b) => a.target - b.target);
   const tracksByEnergy = tracks
-    .map((track, order) => ({ track, order, energy: estimateEnergy(track) }))
-    .sort((a, b) => a.energy - b.energy || a.order - b.order);
+    .map((track) => ({ track, energy: estimateEnergy(track) }))
+    // 에너지가 같을 때 지금 순서를 따르면, 다듬은 셋리를 또 다듬을 때마다 바뀐다.
+    .sort((a, b) => a.energy - b.energy || (a.track.id < b.track.id ? -1 : 1));
 
   const placed = new Array<PlaylistTrack>(tracks.length);
   slotsByTarget.forEach((slot, i) => {

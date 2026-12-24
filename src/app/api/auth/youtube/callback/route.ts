@@ -6,7 +6,7 @@ import {
   YOUTUBE_COOKIE_NAME,
 } from "@/lib/oauth";
 import { isPublicDeployment } from "@/lib/server/deployment";
-import { resolveUserAccountKey } from "@/lib/profile-store";
+import { peekUserAccountKey, resolveUserAccountKey } from "@/lib/profile-store";
 import { adoptVisitorData } from "@/lib/visitor-adoption";
 import { fetchExternal, readOAuthError } from "@/lib/server/http";
 
@@ -98,6 +98,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const previousKey = await peekUserAccountKey();
   await writeSessionCookie(YOUTUBE_COOKIE_NAME, {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
@@ -107,7 +108,7 @@ export async function GET(request: NextRequest) {
   });
 
   try {
-    await adoptVisitorData(await resolveUserAccountKey());
+    await adoptVisitorData(await resolveUserAccountKey(), previousKey);
   } catch (err) {
     // 원본은 남아 있으므로 로그인은 마치고 다음 로그인 때 다시 옮긴다.
     console.error("[GET /api/auth/youtube/callback] 방문자 데이터 이전 실패:", err);

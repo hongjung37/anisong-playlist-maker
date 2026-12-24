@@ -92,6 +92,10 @@ describe("arrangeByArc", () => {
   it("is deterministic", () => {
     const once = arrangeByArc(tracks);
     expect(arrangeByArc(tracks)).toEqual(once);
+    // 에너지가 같은 곡이 많아도, 다듬은 셋리를 또 다듬으면 그대로다.
+    const ties = arrangeByArc(makeTracks([50, 80, 50, 80, 50, 80, 50, 50, 90]));
+    expect(arrangeByArc(ties)).toEqual(ties);
+    expect(arrangeByArc([...ties].reverse())).toEqual(ties);
   });
 
   it("separates back-to-back songs by one artist when a similar song exists", () => {

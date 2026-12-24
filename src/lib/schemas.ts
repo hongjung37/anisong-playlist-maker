@@ -66,6 +66,15 @@ export const PlaylistTrackSchema = z.object({
   spotifyUrl: optionalText(3000),
 });
 
+/**
+ * 저장되는 셋리는 모두 내보낼 수 있어야 한다. 서비스마다 다른 길이 제한에는
+ * 보내기 직전에 맞춰 자른다.
+ */
+export const ExportTitleSchema = text(200).transform(
+  (title) => title.trim() || "제목 없는 셋리"
+);
+export const ExportDescriptionSchema = optionalText(2000);
+
 const SourceRequestSchema = z.looseObject({});
 
 export const GeneratedPlaylistSchema = z.object({

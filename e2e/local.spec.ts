@@ -48,7 +48,7 @@ test("만든 셋리를 브라우저를 닫았다 열어도 이어서 고친다",
   await later.close();
 });
 
-test("로그인하면 계정 보관함으로 바뀌고, 로그아웃하면 전에 만든 셋리로 돌아온다", async ({
+test("로그인해도 만들던 셋리가 이어지고, 로그아웃해도 그대로 있다", async ({
   page,
 }) => {
   await createSetlist(page);
@@ -57,6 +57,9 @@ test("로그인하면 계정 보관함으로 바뀌고, 로그아웃하면 전�
   await mockConsentScreen(page, uniqueName());
   await page.goto("/api/auth/youtube/login");
   await expect(page.getByText("YouTube 계정이 연결되었습니다")).toBeVisible();
+  await expect(trackRows(page)).toHaveCount(8);
+  expect(await trackTitles(page)).toEqual(tracks);
+  await expect(page.getByRole("button", { name: /^보관함/ })).toContainText("1");
 
   await page.request.post("/api/auth/youtube/logout");
   await page.reload();

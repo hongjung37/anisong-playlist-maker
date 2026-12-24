@@ -189,6 +189,8 @@ export function PlaylistPlayer({
   const failedVideoIdsRef = useRef<Set<string>>(new Set());
   const retriedTrackIdsRef = useRef<Set<string>>(new Set());
   const resolvedAttemptedIdsRef = useRef<Set<string>>(new Set());
+  /** 찾아봤지만 영상이 없던 곡. 재생 순서가 오면 건너뛴다. */
+  const missingVideoIdsRef = useRef<Set<string>>(new Set());
   const consecutiveSkipsRef = useRef(0);
   const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -272,6 +274,10 @@ export function PlaylistPlayer({
   const currentVideoId = activePreviewVideoId ?? savedVideoId;
   const isPreviewDirty =
     Boolean(activePreviewVideoId) && activePreviewVideoId !== savedVideoId;
+  const currentVideoIdRef = useRef(currentVideoId);
+  useEffect(() => {
+    currentVideoIdRef.current = currentVideoId;
+  });
   const currentCandidateIdx = currentVideoId
     ? Math.max(0, candidatePool.indexOf(currentVideoId))
     : 0;
@@ -375,6 +381,28 @@ export function PlaylistPlayer({
     []
   );
 
+  /** 틀 수 없는 곡을 잠깐 보여 준 뒤 넘어간다. 모든 곡이 그러면 멈춘다. */
+  const skipUnplayable = useCallback(
+    (track: PlaylistTrack, reason: string) => {
+      clearAutoAdvanceTimer();
+      if (consecutiveSkipsRef.current + 1 >= tracksRef.current.length) {
+        onPlayingChangeRef.current(false);
+        setNotice(
+          "재생 가능한 임베드 영상을 찾지 못했습니다. YT Music 외부 링크를 이용해 주세요."
+        );
+        return;
+      }
+      setNotice(`"${track.title}" ${reason} 1.2초 후 다음 곡으로 넘어갑니다.`);
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        // 그 사이 다른 곡을 골랐으면 그 곡을 건너뛰지 않는다.
+        if (currentTrackRef.current?.id !== track.id) return;
+        consecutiveSkipsRef.current += 1;
+        stepToAdjacent(1, "skip");
+      }, 1200);
+    },
+    [clearAutoAdvanceTimer, stepToAdjacent]
+  );
+
   const handlePlayerStateChangeRef = useRef<(state: number) => void>(() => {});
   const handlePlayerErrorRef = useRef<() => Promise<void>>(async () => {});
 
@@ -460,29 +488,18 @@ export function PlaylistPlayer({
         }
       }
 
-      consecutiveSkipsRef.current += 1;
-      if (consecutiveSkipsRef.current >= tracksRef.current.length) {
-        onPlayingChangeRef.current(false);
-        setNotice(
-          "재생 가능한 임베드 영상을 찾지 못했습니다. YT Music 외부 링크를 이용해 주세요."
-        );
-        return;
-      }
-
-      setNotice(
-        `"${cur.title}" 재생이 제한되어 1.2초 후 다음 곡으로 넘어갑니다.`
-      );
-      clearAutoAdvanceTimer();
-      autoAdvanceTimerRef.current = setTimeout(() => {
-        stepToAdjacent(1, "skip");
-      }, 1200);
+      skipUnplayable(cur, "재생이 제한되어");
     };
-  }, [clearAutoAdvanceTimer, previewState, resolveSingleTrack, stepToAdjacent]);
+  }, [previewState, resolveSingleTrack, skipUnplayable]);
 
   // Resolve current track if missing youtubeVideoId
   useEffect(() => {
     if (!currentTrack || currentTrack.youtubeVideoId) return;
     if (!canResolveYouTube) return;
+    if (missingVideoIdsRef.current.has(currentTrack.id)) {
+      skipUnplayable(currentTrack, "영상을 찾지 못해");
+      return;
+    }
     if (resolvedAttemptedIdsRef.current.has(currentTrack.id)) return;
 
     const attemptedIds = resolvedAttemptedIdsRef.current;
@@ -507,10 +524,9 @@ export function PlaylistPlayer({
           });
           setNotice(null);
         } else {
+          // 곡 정보가 바뀌면서 이 effect가 다시 돌아 다음 곡으로 넘긴다.
+          missingVideoIdsRef.current.add(currentTrack.id);
           onTrackResolvedRef.current(currentTrack.id, { needsCheck: true });
-          setNotice(
-            `"${currentTrack.title}" 영상을 찾지 못했습니다. 곡명이 정확한지 확인해 주세요.`
-          );
         }
       } catch (err) {
         if (!cancelled) {
@@ -531,7 +547,7 @@ export function PlaylistPlayer({
       // 답을 받기 전에 다른 곡으로 넘어갔다면 돌아왔을 때 다시 찾는다.
       if (!settled) attemptedIds.delete(currentTrack.id);
     };
-  }, [canResolveYouTube, currentTrack, resolveSingleTrack]);
+  }, [canResolveYouTube, currentTrack, resolveSingleTrack, skipUnplayable]);
 
   // Silently prefetch next track when current track has a videoId
   useEffect(() => {
@@ -554,11 +570,13 @@ export function PlaylistPlayer({
               needsCheck: found.needsCheck,
             });
           } else {
+            missingVideoIdsRef.current.add(nextTrack.id);
             onTrackResolvedRef.current(nextTrack.id, { needsCheck: true });
           }
         })
         .catch(() => {
-          // Non-blocking prefetch
+          // 이 곡 차례가 오면 다시 찾고, 그때도 안 되면 이유를 보여 준다.
+          resolvedAttemptedIdsRef.current.delete(nextTrack.id);
         });
     }, 1500);
 
@@ -567,7 +585,15 @@ export function PlaylistPlayer({
 
   // Initialize YT.Player once on first available videoId, then reuse loadVideoById
   useEffect(() => {
-    if (!currentVideoId || !hostWrapperRef.current) return;
+    if (!currentVideoId) {
+      // 영상이 없는 곡의 이름 아래에서 앞 곡이 계속 나오지 않게 한다.
+      if (playerRef.current && playerReadyRef.current) {
+        loadedVideoIdRef.current = null;
+        playerRef.current.pauseVideo();
+      }
+      return;
+    }
+    if (!hostWrapperRef.current) return;
 
     if (playerRef.current && playerReadyRef.current) {
       if (loadedVideoIdRef.current !== currentVideoId) {
@@ -591,7 +617,7 @@ export function PlaylistPlayer({
         wrapper.appendChild(targetEl);
 
         loadedVideoIdRef.current = currentVideoId;
-        playerRef.current = new YT.Player(targetEl, {
+        const player = new YT.Player(targetEl, {
           width: "100%",
           height: "100%",
           videoId: currentVideoId,
@@ -603,19 +629,19 @@ export function PlaylistPlayer({
           },
           events: {
             onReady: () => {
-              if (cancelled) return;
+              if (playerRef.current !== player) return;
               playerReadyRef.current = true;
               try {
-                playerRef.current?.setVolume(volume);
+                player.setVolume(volume);
               } catch {
                 // Ignore volume init issues
               }
-              const latestId =
-                previewState?.videoId ?? currentTrackRef.current?.youtubeVideoId;
-              if (latestId && latestId !== loadedVideoIdRef.current) {
-                loadedVideoIdRef.current = latestId;
-                playerRef.current?.loadVideoById(latestId);
-              }
+              // 준비되는 사이 다른 곡을 골랐으면 그 곡을 튼다.
+              const latestId = currentVideoIdRef.current;
+              if (latestId === loadedVideoIdRef.current) return;
+              loadedVideoIdRef.current = latestId;
+              if (latestId) player.loadVideoById(latestId);
+              else player.pauseVideo();
             },
             onStateChange: (event) => {
               handlePlayerStateChangeRef.current(event.data);
@@ -625,6 +651,7 @@ export function PlaylistPlayer({
             },
           },
         });
+        playerRef.current = player;
       })
       .catch(() => {
         if (!cancelled) {

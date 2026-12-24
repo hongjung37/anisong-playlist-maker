@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  ExportDescriptionSchema,
+  ExportTitleSchema,
   MAX_EXPORT_TRACKS,
   MAX_STORED_TRACKS,
   PlaylistTrackSchema,
@@ -8,14 +10,18 @@ import {
 import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
-import { createYouTubeSearchGuard } from "@/lib/server/youtube-search-guard";
+import {
+  createYouTubeSearchGuard,
+  createYouTubeUnitGuard,
+} from "@/lib/server/youtube-search-guard";
 import { getValidYouTubeSession } from "@/lib/oauth";
+import { resolveUserAccountKey } from "@/lib/profile-store";
 import { createYouTubePlaylist } from "@/lib/youtube";
 import type { PlaylistExportResponse } from "@/types/playlist";
 
 const ExportSchema = z.object({
-  title: z.string().min(1).max(150),
-  description: z.string().max(4900).optional().default(""),
+  title: ExportTitleSchema,
+  description: ExportDescriptionSchema,
   privacyStatus: z.enum(["private", "unlisted", "public"]).default("private"),
   tracks: z.array(PlaylistTrackSchema).min(1).max(MAX_STORED_TRACKS),
 });
@@ -55,6 +61,11 @@ export async function POST(request: NextRequest) {
       privacyStatus: parsed.data.privacyStatus,
       tracks: parsed.data.tracks,
       beforeSearch: createYouTubeSearchGuard(request.headers),
+      beforeWrite: createYouTubeUnitGuard(
+        request.headers,
+        await resolveUserAccountKey(),
+        "export"
+      ),
     });
 
     const addedCount = result.results.filter(

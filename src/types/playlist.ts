@@ -260,6 +260,8 @@ export interface StoredUserData {
   anilistUsername?: string | null;
   /** 이 계정이 만든 공유 링크. 셋리를 고친 뒤에도 예전 링크를 지울 수 있게 한다. */
   shares?: ShareSummary[];
+  /** 보관함에서 지웠지만 아직 열려 있는 셋리. 다시 담지 않으려고 적어 둔다. */
+  removedPlaylistHash?: string | null;
   hasOtherAccountData?: boolean;
 }
 

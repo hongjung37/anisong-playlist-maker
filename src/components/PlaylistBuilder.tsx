@@ -737,6 +737,7 @@ export function PlaylistBuilder({
             <input
               id="seed-search-input"
               type="text"
+              maxLength={200}
               value={seedInput}
               onChange={(e) => {
                 const val = e.target.value;
@@ -1319,6 +1320,7 @@ export function PlaylistBuilder({
                   rows={2}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
+                  maxLength={600}
                   placeholder="예: 초반은 신나게 달리고, 마지막 2곡은 여운 남는 엔딩 발라드로 마무리해 줘"
                   className="w-full resize-none rounded-[2px] border border-hairline-strong bg-paper px-3 py-2 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
                 />

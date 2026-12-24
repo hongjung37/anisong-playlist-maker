@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { resolveUserAccountKey } from "@/lib/profile-store";
+import { peekUserAccountKey, resolveUserAccountKey } from "@/lib/profile-store";
 import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
@@ -21,8 +21,9 @@ const AddWatchedSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    void request.nextUrl;
-    const items = await readWatchedAnime(await resolveUserAccountKey());
+    enforceRateLimit(request.headers, "read");
+    const accountKey = await peekUserAccountKey();
+    const items = accountKey ? await readWatchedAnime(accountKey) : [];
     return NextResponse.json({ items });
   } catch (err) {
     return apiErrorResponse(

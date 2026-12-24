@@ -4,6 +4,8 @@ import type { YouTubeQuotaStatus } from "@/types/playlist";
 
 /** search.list 한 번에 드는 유닛 */
 export const YOUTUBE_SEARCH_UNITS = 100;
+/** 재생목록을 만들거나 곡 하나를 넣는 데 드는 유닛 */
+export const YOUTUBE_WRITE_UNITS = 50;
 
 /** Google에서 증액을 받았으면 YOUTUBE_DAILY_QUOTA에 받은 값을 넣는다. */
 export function getYouTubeDailyQuota(): number {

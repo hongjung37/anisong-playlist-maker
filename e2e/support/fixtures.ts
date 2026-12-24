@@ -6,7 +6,9 @@ import {
   type BrowserContext,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
+import type { GeneratedPlaylist, StoredUserData } from "../../src/types/playlist";
 import { externalLogFor } from "./env.mjs";
 import { PIXEL_PNG } from "./pixel.mjs";
 
@@ -27,7 +29,8 @@ const PLAYER_STUB = `
         this.options = options;
         window.__e2ePlayer = this;
         this.videos = [options.videoId];
-        setTimeout(() => { options.events?.onReady?.({ target: this }); this.emit(1); }, 0);
+        // 실제 플레이어도 준비되는 데 시간이 걸린다. 그 사이 다른 곡을 고를 수 있다.
+        setTimeout(() => { options.events?.onReady?.({ target: this }); this.emit(1); }, 600);
       }
       emit(state) { this.state = state; this.options.events?.onStateChange?.({ target: this, data: state }); }
       loadVideoById(v) { this.videos.push(typeof v === "string" ? v : v.videoId); this.emit(1); }
@@ -140,15 +143,60 @@ export async function sectionNames(page: Page): Promise<string[]> {
 
 /** 저장이 끝난 뒤에 이어 가야 하는 시험에서 쓴다. */
 export async function waitForSave(page: Page, action: () => Promise<unknown>) {
+  // 앞서 보낸 저장의 늦은 응답을 이번 저장으로 착각하지 않게 한다.
+  const started = new Set<Request>();
+  const onRequest = (request: Request) => void started.add(request);
+  page.on("request", onRequest);
   const saved = page.waitForResponse(
     (res) =>
       res.url().endsWith("/api/user/state") &&
       res.request().method() === "PUT" &&
+      started.has(res.request()) &&
       res.ok()
   );
   await action();
   await saved;
+  page.off("request", onRequest);
 }
+
+/** 저장된 셋리를 고쳐 놓고 다시 연다. 만들기로는 나오지 않는 셋리를 준비한다. */
+export async function reopenWith(
+  page: Page,
+  edit: (playlist: GeneratedPlaylist) => GeneratedPlaylist
+): Promise<GeneratedPlaylist> {
+  const { lastPlaylist } = await savedState(page);
+  const next = edit(lastPlaylist!);
+  const saved = await page.request.put("/api/user/state", {
+    data: { lastPlaylist: next },
+  });
+  expect(saved.ok()).toBe(true);
+  await page.reload();
+  await expect(trackRows(page)).toHaveCount(next.tracks.length);
+  return next;
+}
+
+export async function savedState(page: Page): Promise<StoredUserData> {
+  return (await page.request.get("/api/user/state")).json();
+}
+
+/** 플레이어에 지금까지 올라간 영상과 상태(1 재생, 2 정지) */
+export const playerState = (page: Page) =>
+  page.evaluate(() => {
+    const player = (
+      window as unknown as {
+        __e2ePlayer?: { videos: string[]; state: number };
+      }
+    ).__e2ePlayer;
+    return { video: player?.videos.at(-1), state: player?.state };
+  });
+
+/** 지금 곡이 끝난 것처럼 플레이어가 알리게 한다. */
+export const finishSong = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { __e2ePlayer: { emit: (state: number) => void } }
+    ).__e2ePlayer.emit(0)
+  );
 
 /** 첫 화면에서 조건을 고르지 않고 8곡짜리 셋리를 만든다. */
 export async function createSetlist(page: Page, tracks: 8 | 12 = 8) {

@@ -19,6 +19,7 @@ const VISITOR = "v".repeat(22);
 const ACCOUNT = `anon_${VISITOR}`;
 
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
   cookies: async () => ({
     get: (name: string) =>
       name === "anitune_visitor" ? { value: VISITOR } : undefined,

@@ -106,6 +106,44 @@ test("고친 셋리는 새 셋리를 만들거나 다른 셋리를 열어도 보
   await expect(historyItems(page)).toHaveCount(4);
 });
 
+test("열려 있는 셋리를 보관함에서 지우면 다른 셋리를 열어도 되살아나지 않는다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  const first = await titleValue(page);
+  await createAnother(page);
+  const second = await titleValue(page);
+  await openArchive(page);
+  await page.getByRole("button", { name: `${second} 이력 삭제` }).click();
+  await expect(historyItems(page)).toHaveCount(1);
+  await waitForSave(page, () => historyItems(page).getByText(first).click());
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(1);
+  await page.reload();
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(1);
+});
+
+test("저장이 안 될 때는 다른 셋리로 넘어가지 않아 고친 내용을 지킨다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  const first = await titleValue(page);
+  await createAnother(page);
+  await page.route("**/api/user/state", (route) =>
+    route.request().method() === "PUT" ? route.abort() : route.continue()
+  );
+  await page.getByLabel("플레이리스트 제목").fill("시험 셋리 끊긴 사이");
+  await openArchive(page);
+  await historyItems(page).getByText(first).click();
+  await expect(toast(page)).toContainText("다른 셋리를 열지 않았습니다");
+
+  await page.unroute("**/api/user/state");
+  await waitForSave(page, () => historyItems(page).getByText(first).click());
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(3);
+});
+
 test("교체를 기다리다 다른 셋리를 열면, 늦게 온 곡이 섞이지 않는다", async ({
   page,
 }) => {

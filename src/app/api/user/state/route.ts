@@ -12,6 +12,7 @@ import { readJsonBody } from "@/lib/server/request";
 import {
   hasOtherAccountFiles,
   LOCAL_ACCOUNT_KEY,
+  peekUserAccountKey,
   readUserData,
   removeUserPlaylistHistoryEntry,
   resolveUserAccountKey,
@@ -43,10 +44,11 @@ const PatchStateSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const accountKey = await resolveUserAccountKey();
-    const data = await readUserData(accountKey);
+    enforceRateLimit(request.headers, "read");
+    const accountKey = await peekUserAccountKey();
+    const data = await readUserData(accountKey ?? undefined);
     const hasOtherAccountData =
       accountKey === LOCAL_ACCOUNT_KEY
         ? await hasOtherAccountFiles(accountKey)

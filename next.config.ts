@@ -44,6 +44,11 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // 방문자마다 답이 다르다. 생성 응답은 스트림이라 경로에서 직접 정한다.
+        source: "/api/:path((?!playlist/generate).*)",
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      },
     ];
   },
   turbopack: {

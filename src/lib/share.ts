@@ -96,8 +96,10 @@ export async function createShare(
     .digest("hex");
   const id = deriveShareId(ownerKey, contentHash);
 
-  const saved = await getRepositories().shares.update(id, (existing) =>
-    existing
+  const { shares } = getRepositories();
+  const existing = await shares.get(id);
+  const saved = await shares.update(id, (current) =>
+    current
       ? null
       : {
           version: 1,
@@ -109,15 +111,21 @@ export async function createShare(
         }
   );
   if (!saved) throw new Error("Share document was not saved");
-  await addUserShare(
-    {
-      id,
-      title: saved.playlist.title,
-      trackCount: saved.playlist.tracks.length,
-      createdAt: saved.createdAt,
-    },
-    ownerKey
-  );
+  try {
+    await addUserShare(
+      {
+        id,
+        title: saved.playlist.title,
+        trackCount: saved.playlist.tracks.length,
+        createdAt: saved.createdAt,
+      },
+      ownerKey
+    );
+  } catch (err) {
+    // 내 목록에 없는 링크는 지울 방법이 없다. 방금 만든 것은 남기지 않는다.
+    if (!existing) await shares.delete(id);
+    throw err;
+  }
   return saved;
 }
 

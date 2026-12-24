@@ -1,10 +1,15 @@
 import type { PlaylistGenerateRequest } from "../src/types/playlist";
+import type { Page } from "@playwright/test";
 import {
   createSetlist,
   expect,
+  finishSong,
   isMobile,
   openRowMenu,
+  playerState,
+  reopenWith,
   rowAt,
+  savedState,
   sectionNames,
   test,
   titleIn,
@@ -236,6 +241,44 @@ test("고친 직후 바로 새로고침해도 남는다", async ({ page }) => {
   );
 });
 
+test("브라우저가 떠나면서 보내지 못하는 긴 셋리도 남는다", async ({ page }) => {
+  await createSetlist(page);
+  await reopenWith(page, (playlist) => ({
+    ...playlist,
+    tracks: Array.from({ length: 60 }, (_, i) => ({
+      ...playlist.tracks[i % 8],
+      id: `long-${i}`,
+      reason: "긴 설명 ".repeat(60),
+    })),
+  }));
+  await page.getByLabel("플레이리스트 제목").fill("60곡을 고치고 새로고침");
+  await page.reload();
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(
+    "60곡을 고치고 새로고침"
+  );
+  expect((await savedState(page)).lastPlaylist?.title).toBe(
+    "60곡을 고치고 새로고침"
+  );
+});
+
+test("다듬은 뒤 곡을 옮기고 또 다듬어도 처음 순서로 되돌린다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  const before = await trackTitles(page);
+  const arrange = page.getByRole("button", { name: "흐름 다듬기" });
+  await arrange.click();
+  const arranged = await trackTitles(page);
+  await openRowMenu(rowAt(page, 0));
+  await page.getByRole("button", { name: "아래로 이동" }).click();
+  expect(await trackTitles(page)).not.toEqual(arranged);
+  await arrange.click();
+  expect(await trackTitles(page)).toEqual(arranged);
+
+  await page.getByRole("button", { name: "다듬기 전으로" }).click();
+  expect(await trackTitles(page)).toEqual(before);
+});
+
 test("저장에 실패하면 알리고 다시 저장할 수 있다", async ({ page }) => {
   await createSetlist(page);
   await page.route("**/api/user/state", (route) =>
@@ -254,19 +297,138 @@ test("저장에 실패하면 알리고 다시 저장할 수 있다", async ({ pa
   await expect(alert).toBeHidden();
 });
 
+/** 곡마다 다른 영상이 이미 정해진 셋리로 다시 연다. */
+const withVideos = (page: Page) =>
+  reopenWith(page, (playlist) => ({
+    ...playlist,
+    tracks: playlist.tracks.map((track, i) => ({
+      ...track,
+      youtubeVideoId: `e2evideo-0${i}`,
+    })),
+  }));
+const isActive = (page: Page, index: number) =>
+  expect(rowAt(page, index)).toHaveAttribute("aria-current", "true");
+const playRow = (page: Page, index: number) =>
+  rowAt(page, index).getByRole("button", { name: /재생$/ }).first().click();
+
 test("웹에서 재생하고 다음 곡으로 넘어간다", async ({ page }) => {
   await createSetlist(page);
+  await withVideos(page);
   await page.getByRole("button", { name: "전체 재생" }).click();
   await expect(rowAt(page, 0)).toHaveAttribute("aria-current", "true");
   await expect(
     page.getByRole("button", { name: "일시정지", exact: true }).first()
   ).toBeVisible();
 
-  await page.evaluate(() => {
-    const player = (
-      window as unknown as { __e2ePlayer: { emit: (state: number) => void } }
-    ).__e2ePlayer;
-    player.emit(0);
+  await expect.poll(() => playerState(page)).toEqual({
+    video: "e2evideo-00",
+    state: 1,
   });
-  await expect(rowAt(page, 1)).toHaveAttribute("aria-current", "true");
+
+  await finishSong(page);
+  await isActive(page, 1);
+  await expect.poll(() => playerState(page)).toEqual({
+    video: "e2evideo-01",
+    state: 1,
+  });
+});
+
+test("플레이어가 준비되기 전에 다른 곡을 골라도 그 곡이 나온다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  await withVideos(page);
+  await playRow(page, 0);
+  await page.waitForFunction(() => "__e2ePlayer" in window);
+  await playRow(page, 2);
+  await isActive(page, 2);
+  await expect.poll(() => playerState(page)).toEqual({
+    video: "e2evideo-02",
+    state: 1,
+  });
+  await page
+    .getByRole("button", { name: "일시정지", exact: true })
+    .first()
+    .click();
+  await expect.poll(async () => (await playerState(page)).state).toBe(2);
+});
+
+test("영상이 없는 곡은 앞 곡을 멈추고 건너뛴다", async ({ page }) => {
+  await createSetlist(page);
+  await reopenWith(page, (playlist) => ({
+    ...playlist,
+    tracks: playlist.tracks.map((track, i) =>
+      i === 1
+        ? {
+            ...track,
+            title: "E2E_NO_VIDEO",
+            titleRomaji: "E2E_NO_VIDEO",
+            youtubeVideoId: null,
+          }
+        : { ...track, youtubeVideoId: `e2evideo-0${i}` }
+    ),
+  }));
+  await playRow(page, 0);
+  await expect.poll(async () => (await playerState(page)).state).toBe(1);
+  await playRow(page, 1);
+  await isActive(page, 1);
+  await expect.poll(async () => (await playerState(page)).state).toBe(2);
+  await isActive(page, 2);
+  await expect.poll(() => playerState(page)).toEqual({
+    video: "e2evideo-02",
+    state: 1,
+  });
+});
+
+test("교체하는 동안 다른 곡으로 넘어갔으면 재생을 빼앗지 않는다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  await withVideos(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/playlist/reroll", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const reroll = async (index: number) => {
+    await openRowMenu(rowAt(page, index));
+    await page.getByRole("button", { name: "다른 곡으로 바로 교체" }).click();
+  };
+
+  await playRow(page, 0);
+  await isActive(page, 0);
+  await reroll(0);
+  await playRow(page, 3);
+  await isActive(page, 3);
+  release();
+  await expect(titleIn(rowAt(page, 0))).toHaveText(/^交換/);
+  await isActive(page, 3);
+  await expect.poll(() => playerState(page)).toEqual({
+    video: "e2evideo-03",
+    state: 1,
+  });
+
+  // 기다리는 동안 재생하기 시작한 곡이면 새 곡으로 이어서 튼다.
+  await page.unroute("**/api/playlist/reroll");
+  await page.route("**/api/playlist/reroll", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await reroll(4);
+  await playRow(page, 4);
+  await expect(titleIn(rowAt(page, 4))).toHaveText(/^交換/);
+  await isActive(page, 4);
+});
+
+test("다른 사이트가 보낸 요청은 거절한다", async ({ page, baseURL }) => {
+  await page.goto(
+    `data:text/html;charset=utf-8,<form method="post" enctype="text/plain" action="${baseURL}/api/playlist/generate"><button>경품 받기</button></form>`
+  );
+  const answered = page.waitForResponse("**/api/playlist/generate");
+  await page.getByRole("button", { name: "경품 받기" }).click();
+  expect((await answered).status()).toBe(403);
+  await expect(
+    page.getByText("다른 사이트에서 보낸 요청은 받지 않습니다")
+  ).toBeVisible();
 });

@@ -228,6 +228,12 @@ function SetlistEditor({
       ? activeTrackId
       : null;
 
+  // 응답을 기다리는 동안 재생이 다른 곡으로 넘어갈 수 있어 그때그때 읽는다.
+  const activeTrackIdRef = useRef(effectiveActiveTrackId);
+  useEffect(() => {
+    activeTrackIdRef.current = effectiveActiveTrackId;
+  });
+
   const handlePlayOrToggle = (trackId: string, isCurrent: boolean) => {
     if (isCurrent) {
       onTogglePlayPause();
@@ -280,7 +286,8 @@ function SetlistEditor({
     replaceOrder(
       arranged,
       "오프닝에서 앵콜까지 순서를 다듬었습니다.",
-      captureOrder(playlist.tracks)
+      // 다듬은 뒤 몇 곡을 옮기고 또 다듬어도 처음 순서로 돌아갈 수 있어야 한다.
+      playlist.orderBeforeArrange ?? captureOrder(playlist.tracks)
     );
   };
 
@@ -318,7 +325,6 @@ function SetlistEditor({
     setOpenActionMenuTrackId(null);
     setRerollingTrackId(track.id);
     setTrackActionError(null);
-    const wasActive = effectiveActiveTrackId === track.id;
 
     try {
       const res = await fetch("/api/playlist/reroll", {
@@ -340,20 +346,28 @@ function SetlistEditor({
 
       const replacement = data.track;
       // 교체는 수십 초가 걸린다. 그동안 바뀐 순서나 제목 위에 반영한다.
-      const applied = onEditLatest((latest) =>
-        replaceTrack(latest, track.id, replacement)
-      );
+      let stillThere = false;
+      const applied = onEditLatest((latest) => {
+        stillThere = latest.tracks.some((t) => t.id === track.id);
+        return stillThere ? replaceTrack(latest, track.id, replacement) : latest;
+      });
       if (!applied) return;
+      if (!stillThere) {
+        onNotify?.({
+          message: `「${track.title}」 곡이 그 사이 빠져 교체하지 않았습니다.`,
+        });
+        return;
+      }
       setSelectedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       setExpandedTrackId((prev) => (prev === track.id ? replacement.id : prev));
-      if (wasActive) {
+      if (activeTrackIdRef.current === track.id) {
         onReplaceActiveTrack(replacement.id);
       }
       onNotify?.({
         message: `「${track.title}」 → 「${replacement.title}」 교체됨`,
         onUndo: () => {
           onEditLatest((latest) => replaceTrack(latest, replacement.id, track));
-          if (wasActive) {
+          if (activeTrackIdRef.current === replacement.id) {
             onReplaceActiveTrack(track.id);
           }
         },
@@ -1507,6 +1521,7 @@ function SetlistEditor({
                 }
               }
             }}
+            maxLength={300}
             placeholder="추가 요청 메모 (선택: 후반부는 좀 더 빠른 템포로 이어줘)"
             className="min-w-0 flex-1 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
           />

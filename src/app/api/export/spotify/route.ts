@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  ExportDescriptionSchema,
+  ExportTitleSchema,
   MAX_EXPORT_TRACKS,
   MAX_STORED_TRACKS,
   PlaylistTrackSchema,
@@ -13,8 +15,8 @@ import { createSpotifyPlaylist } from "@/lib/spotify";
 import type { PlaylistExportResponse } from "@/types/playlist";
 
 const ExportSchema = z.object({
-  title: z.string().min(1).max(100),
-  description: z.string().max(300).optional().default(""),
+  title: ExportTitleSchema,
+  description: ExportDescriptionSchema,
   isPublic: z.boolean().default(false),
   tracks: z.array(PlaylistTrackSchema).min(1).max(MAX_STORED_TRACKS),
 });

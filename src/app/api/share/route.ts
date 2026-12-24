@@ -13,9 +13,10 @@ import type { ShareLinkResponse } from "@/types/playlist";
 const CreateShareSchema = z.object({ playlist: GeneratedPlaylistSchema });
 
 /** 내가 만든 링크 목록 */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const { shares } = await readUserData(await resolveUserAccountKey());
+    enforceRateLimit(request.headers, "read");
+    const { shares } = await readUserData();
     return NextResponse.json({ shares: shares ?? [] });
   } catch (err) {
     return apiErrorResponse(

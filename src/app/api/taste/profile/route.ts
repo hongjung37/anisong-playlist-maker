@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { KnownTrackSchema } from "@/lib/schemas";
 import { apiErrorResponse } from "@/lib/server/errors";
-import { enforceRateLimit } from "@/lib/server/rate-limit";
+import {
+  enforceRateLimit,
+  enforceVisitorAiLimit,
+} from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import { saveUserTasteProfile } from "@/lib/profile-store";
 import { analyzeTasteDNA } from "@/lib/taste-profiler";
@@ -39,6 +42,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    enforceVisitorAiLimit(request.headers);
     const dna = await analyzeTasteDNA(parsed.data.tracks);
 
     const tasteProfile: TasteProfile = {

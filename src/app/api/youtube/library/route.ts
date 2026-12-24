@@ -3,11 +3,27 @@ import { z } from "zod";
 import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
+import { createYouTubeUnitGuard } from "@/lib/server/youtube-search-guard";
 import { getValidYouTubeSession } from "@/lib/oauth";
+import { resolveUserAccountKey } from "@/lib/profile-store";
 import {
   fetchYouTubePlaylistTracks,
   listUserYouTubePlaylists,
+  MAX_LIBRARY_PAGES,
 } from "@/lib/youtube";
+
+/** 채널 정보 한 번과 재생목록 두 쪽 */
+const LIST_UNITS = 3;
+
+/** 1유닛씩 여러 번 읽으므로 가장 많이 읽을 때를 미리 센다. */
+async function reserveUnits(request: NextRequest, units: number) {
+  const guard = createYouTubeUnitGuard(
+    request.headers,
+    await resolveUserAccountKey(),
+    "library"
+  );
+  await guard?.(units);
+}
 
 const FetchTracksSchema = z.object({
   sources: z
@@ -32,6 +48,7 @@ export async function GET(request: NextRequest) {
 
   try {
     enforceRateLimit(request.headers, "library");
+    await reserveUnits(request, LIST_UNITS);
     const playlists = await listUserYouTubePlaylists(session.accessToken);
     return NextResponse.json({ playlists });
   } catch (err) {
@@ -63,6 +80,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await reserveUnits(request, MAX_LIBRARY_PAGES);
     const result = await fetchYouTubePlaylistTracks({
       accessToken: session.accessToken,
       sources: parsed.data.sources,

@@ -3,6 +3,7 @@ import {
   expect,
   externalCalls,
   mockConsentScreen,
+  savedState,
   test,
   trackRows,
   trackTitles,
@@ -72,7 +73,23 @@ for (const service of SERVICES) {
         call.method === "POST" &&
         /playlistItems$|playlists\/[^/]+\/tracks$/.test(call.path ?? "")
     );
-    expect(added).toHaveLength(service.name === "YouTube" ? 8 : 1);
+    // 셋리 순서 그대로 들어가야 한다.
+    const { lastPlaylist } = await savedState(page);
+    if (service.name === "YouTube") {
+      const videos = added.map(
+        ({ body }) =>
+          (body as { snippet: { resourceId: { videoId: string } } }).snippet
+            .resourceId.videoId
+      );
+      expect(videos).toHaveLength(8);
+      expect(new Set(videos).size).toBe(8);
+      lastPlaylist!.tracks.forEach((track, i) => {
+        if (track.youtubeVideoId) expect(videos[i]).toBe(track.youtubeVideoId);
+      });
+    } else {
+      expect(added).toHaveLength(1);
+      expect((added[0].body as { uris: string[] }).uris).toHaveLength(8);
+    }
   });
 }
 

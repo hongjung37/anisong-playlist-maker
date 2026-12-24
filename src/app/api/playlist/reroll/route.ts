@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { GeneratedPlaylistSchema } from "@/lib/schemas";
 import { apiErrorResponse } from "@/lib/server/errors";
-import { enforceRateLimit } from "@/lib/server/rate-limit";
+import {
+  enforceRateLimit,
+  enforceVisitorAiLimit,
+} from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import { createYouTubeSearchGuard } from "@/lib/server/youtube-search-guard";
 import { rerollSingleTrackWithGemini } from "@/lib/gemini-curator";
@@ -40,6 +43,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    enforceVisitorAiLimit(request.headers);
     const { knownTracks, userKnownKeys, ytAuth } = await loadUserTrackContext();
 
     const replacement = await rerollSingleTrackWithGemini({
