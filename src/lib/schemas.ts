@@ -52,6 +52,7 @@ export const PlaylistTrackSchema = z.object({
   composer: text(120).optional(),
   energy: z.number().min(0).max(100).optional(),
   inUserLibrary: z.boolean().optional(),
+  needsCheck: z.boolean().optional(),
   coverImage: text(500).nullable().optional().default(null),
   youtubeVideoId: YouTubeVideoIdSchema.nullable().optional().default(null),
   youtubeCandidateIds: z.array(z.string().max(20)).max(60).optional(),

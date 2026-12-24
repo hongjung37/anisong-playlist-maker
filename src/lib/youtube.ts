@@ -375,6 +375,20 @@ export async function fetchVideoEmbedStatuses(
   return statusMap;
 }
 
+/** 영상 제목이나 채널에 곡명 또는 아티스트가 하나라도 나오는지 */
+export function mentionsTrack(
+  videoText: string,
+  track: Pick<
+    PlaylistTrack,
+    "title" | "titleRomaji" | "artist" | "artistRomaji"
+  >
+): boolean {
+  const haystack = normalizeMatchText(videoText);
+  return [track.title, track.titleRomaji, track.artist, track.artistRomaji]
+    .map((name) => normalizeMatchText(name ?? ""))
+    .some((name) => name.length > 0 && haystack.includes(name));
+}
+
 export type YouTubeSearchableTrack = Pick<
   PlaylistTrack,
   | "title"
@@ -576,6 +590,9 @@ export async function searchYouTubeTrack(
   }
 
   const allCandidates = Array.from(collected.values()).filter((c) => {
+    // 곡명도 아티스트도 나오지 않는 영상은 다른 곡이다. 틀린 곡을 트는 것보다
+    // 못 찾았다고 알리는 편이 낫다.
+    if (!mentionsTrack(`${c.title} ${c.channelTitle}`, track)) return false;
     if (!embeddableOnly) return true;
     const st = verifiedStatus.get(c.videoId);
     return st ? st.embeddable : true;
@@ -720,6 +737,7 @@ export async function enrichTracksWithYouTube(
           ...track,
           youtubeVideoId: cached.videoId,
           youtubeCandidateIds: cached.candidateVideoIds,
+          needsCheck: mentionsTrack(cached.title, track) ? undefined : true,
           youtubeUrl: `https://www.youtube.com/watch?v=${cached.videoId}`,
           youtubeMusicUrl: `https://music.youtube.com/watch?v=${cached.videoId}`,
         };
@@ -800,7 +818,7 @@ export async function enrichTracksWithYouTube(
         stopAtGoodCount: 1,
       });
       if (!match) {
-        return track;
+        return { ...track, needsCheck: true };
       }
 
       toSaveToCache.push({ track, match });

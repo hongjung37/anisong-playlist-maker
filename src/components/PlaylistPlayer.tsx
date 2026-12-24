@@ -507,7 +507,9 @@ export function PlaylistPlayer({
           });
           setNotice(null);
         } else {
-          setNotice(`"${currentTrack.title}" 재생 영상을 찾지 못했습니다.`);
+          setNotice(
+            `"${currentTrack.title}" 영상을 찾지 못했습니다. 곡명이 정확한지 확인해 주세요.`
+          );
         }
       } catch (err) {
         if (!cancelled) {

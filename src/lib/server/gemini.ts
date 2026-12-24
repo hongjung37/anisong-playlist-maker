@@ -3,7 +3,8 @@ import type { z } from "zod";
 import { PublicError } from "@/lib/server/errors";
 
 const MODEL = "gemini-3.8-flash";
-const TIMEOUT_MS = 90_000;
+// 실측으로 15곡에 약 60초가 걸린다. 25곡과 바쁜 시간대까지 여유를 둔다.
+const TIMEOUT_MS = 180_000;
 
 function errorStatus(err: unknown): number | undefined {
   if (typeof err !== "object" || err === null) return undefined;

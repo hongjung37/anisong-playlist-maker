@@ -135,6 +135,8 @@ export interface PlaylistTrack {
   /** 0(잔잔함)~100(폭발). AI가 매긴 값이 없으면 BPM과 사운드 묘사로 추정한다. */
   energy?: number;
   inUserLibrary?: boolean;
+  /** 이 곡명으로 맞는 영상을 찾지 못했다. AI가 제목을 틀렸을 수 있다. */
+  needsCheck?: boolean;
   coverImage: string | null;
   youtubeVideoId: string | null;
   youtubeCandidateIds?: string[];

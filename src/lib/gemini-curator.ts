@@ -3,9 +3,11 @@ import { z } from "zod";
 import { buildPlatformSearchLinks } from "@/lib/platform-links";
 import { requestGeminiJson } from "@/lib/server/gemini";
 import {
+  ARC_ROLE_LABELS,
   arrangeByArc,
   ensureSections,
   estimateEnergy,
+  trimSetlist,
 } from "@/lib/setlist-arc";
 import { getRatingWeight } from "@/lib/watched-anime-store";
 import { buildTrackCacheKeys } from "@/lib/youtube-cache";
@@ -202,6 +204,7 @@ export function buildTrackJsonSchema(
       },
       setlistSection: {
         type: "string",
+        enum: Object.values(ARC_ROLE_LABELS),
         description:
           "Short Korean setlist arc label such as '오프닝', '빌드업', '피크', '감정 전환', or '앵콜'.",
       },
@@ -782,6 +785,9 @@ ${sceneScopeLine}${vocalModeLine}- 시드(기준 작품 / 아티스트 / 서클 
 - 대중성/인지도 (메이저 ↔ 마이너): ${describePopularity(popularityLevel, scenes)}
 - 추가 요청 사항: ${input.prompt?.trim() ? input.prompt.trim() : "없음"}
 - 요청 곡 수: ${requestedCount}곡
+- 섹션(setlistSection)은 오프닝 → 빌드업 → 피크 → 감정 전환 → 앵콜 순서로 한 번씩만 지나가고, 되돌아가지 않게 배치하세요.
+- 제목·설명·요약에는 곡 수를 적지 마세요.
+- 정식 곡명이 확실하지 않은 곡은 넣지 말고, 확실히 아는 다른 곡으로 바꾸세요.
 ${excludedBlock}${tasteContextBlock}${watchedContextBlock}`;
 
   const parsed = await requestGeminiJson({
@@ -828,7 +834,13 @@ ${excludedBlock}${tasteContextBlock}${watchedContextBlock}`;
     curatorSummary: parsed.curatorSummary,
     mode: "gemini",
     scenes,
-    tracks: ensureSections(hydrated.slice(0, input.trackCount)),
+    tracks: ensureSections(
+      trimSetlist(
+        hydrated,
+        input.trackCount,
+        `${parsed.description} ${parsed.curatorSummary}`
+      )
+    ),
   };
 }
 

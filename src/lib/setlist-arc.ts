@@ -277,6 +277,42 @@ export function describeArc(arc: SetlistArc): string {
   return sentence;
 }
 
+/**
+ * 여유분으로 받은 곡을 덜어 낸다. 뒤에서 자르면 앵콜이 통째로 사라지므로
+ * 첫 곡과 마지막 곡, 섹션마다 한 곡씩은 남기고 가장 긴 섹션에서 뺀다.
+ * 소개 글에 나온 곡(mentionedIn)은 되도록 남긴다.
+ */
+export function trimSetlist(
+  tracks: PlaylistTrack[],
+  count: number,
+  mentionedIn = ""
+): PlaylistTrack[] {
+  const kept = [...tracks];
+  while (kept.length > Math.max(count, 1)) {
+    const sizes = new Map<string, number>();
+    for (const track of kept) {
+      const section = track.setlistSection ?? "";
+      sizes.set(section, (sizes.get(section) ?? 0) + 1);
+    }
+    let removeAt = -1;
+    let bestScore = -Infinity;
+    for (let i = 1; i < kept.length - 1; i += 1) {
+      const size = sizes.get(kept[i].setlistSection ?? "") ?? 0;
+      const score =
+        size * 10 -
+        (size === 1 ? 1000 : 0) -
+        (mentionedIn.includes(kept[i].title) ? 500 : 0);
+      if (score >= bestScore) {
+        bestScore = score;
+        removeAt = i;
+      }
+    }
+    // 두 곡 이하로 줄일 때만 가운데가 없다.
+    kept.splice(removeAt < 0 ? kept.length - 1 : removeAt, 1);
+  }
+  return kept;
+}
+
 /** 흐름 다듬기가 목표로 하는 이상적인 에너지. 0~1 구간의 섹션 내 위치를 받는다. */
 function targetEnergy(role: ArcRole, progress: number): number {
   switch (role) {

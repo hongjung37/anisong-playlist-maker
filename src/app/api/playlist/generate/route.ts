@@ -238,6 +238,7 @@ async function runGeneratePipeline(
         track.coverImage ??
         (resolvedVideoId ? getYouTubeThumbnailUrl(resolvedVideoId) : null),
       year: aniListEnriched[idx]?.year ?? track.year,
+      needsCheck: ytEnriched[idx]?.needsCheck,
       youtubeVideoId: resolvedVideoId,
       youtubeCandidateIds:
         ytEnriched[idx]?.youtubeCandidateIds ?? track.youtubeCandidateIds,

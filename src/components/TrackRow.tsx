@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookmarkCheck,
@@ -192,6 +193,15 @@ export function TrackRow({
             <span lang="ja" className="text-[13px] text-muted">
               {track.artist}
             </span>
+            {track.needsCheck && (
+              <span
+                className="inline-flex items-center gap-1 text-xs font-medium text-warn"
+                title="이 곡명으로 맞는 영상을 찾지 못했습니다. AI가 제목을 잘못 적었을 수 있습니다."
+              >
+                <AlertTriangle className="h-3 w-3" />
+                곡명 확인 필요
+              </span>
+            )}
             {track.inUserLibrary && (
               <span
                 className="inline-flex items-center gap-0.5 text-[11px] font-medium text-pos"

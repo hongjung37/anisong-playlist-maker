@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import type {
   GenerationProgressState,
@@ -29,7 +30,23 @@ export function GenerationProgress({
 }) {
   const activeStage = generationProgress?.stage ?? "preparing";
   const activeStageIndex = STAGE_ORDER.indexOf(activeStage);
-  const percent = generationProgress?.percent ?? 15;
+  const reported = generationProgress?.percent ?? 15;
+
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = setInterval(
+      () => setElapsed(Math.floor((Date.now() - startedAt) / 1000)),
+      1000
+    );
+    return () => clearInterval(timer);
+  }, []);
+  // AI가 곡을 고르는 동안에는 서버가 보낼 소식이 없다. 멈춘 것처럼 보이지 않게
+  // 다음 단계(65%) 직전까지 천천히 채운다.
+  const percent =
+    activeStage === "curating"
+      ? reported + (62 - reported) * (1 - Math.exp(-elapsed / 35))
+      : reported;
 
   return (
     <div className="flex min-h-[420px] flex-col items-center justify-center border-y border-hairline py-16 text-center">
@@ -41,6 +58,12 @@ export function GenerationProgress({
         {generationProgress?.detail ??
           "원어 곡명과 로마자 표기, 작품 커버 아트를 맞춰 정리하고 있습니다."}
       </p>
+
+      {activeStage === "curating" && elapsed >= 5 && (
+        <p className="mt-1 text-xs tabular-nums text-subtle">
+          {elapsed}초 지남, 보통 1분 안팎 걸립니다
+        </p>
+      )}
 
       <div className="mt-7 w-full max-w-md space-y-4">
         <div className="h-[2px] w-full overflow-hidden bg-hairline">

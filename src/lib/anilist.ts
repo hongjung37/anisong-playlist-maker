@@ -293,6 +293,18 @@ export async function fetchAniListUserList(
   return { items };
 }
 
+/**
+ * "모노가타리 시리즈 세컨드 시즌 (코이모노가타리)"처럼 에피소드 이름이 붙은
+ * 제목은 AniList에 그대로 없다. 괄호와 부제를 떼어 낸 이름도 찾아본다.
+ */
+export function simplifyWorkTitle(title: string): string {
+  return title
+    .replace(/[（(「『][^）)」』]*[）)」』]/g, " ")
+    .replace(/\s[-–—]\s.*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function findCoverForAnime(candidates: string[]): Promise<{
   coverImage: string | null;
   year: number | null;
@@ -335,11 +347,17 @@ export async function enrichTracksWithAniList(
       async ([key, track]) =>
         [
           key,
-          await findCoverForAnime([
-            track.animeTitleRomaji,
-            track.animeTitleJapanese,
-            track.animeTitle,
-          ]),
+          await findCoverForAnime(
+            Array.from(
+              new Set([
+                track.animeTitleRomaji,
+                track.animeTitleJapanese,
+                simplifyWorkTitle(track.animeTitleRomaji),
+                simplifyWorkTitle(track.animeTitleJapanese),
+                track.animeTitle,
+              ])
+            )
+          ),
         ] as const
     )
   );

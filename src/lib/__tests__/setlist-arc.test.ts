@@ -13,6 +13,7 @@ import {
   parseBpm,
   planArcRoles,
   resolveArcRole,
+  trimSetlist,
 } from "@/lib/setlist-arc";
 import { makeTrack, makeTracks } from "./helpers";
 
@@ -173,5 +174,36 @@ describe("smoothPath", () => {
       .map((pair) => Number(pair.split(" ")[1]));
     expect(Math.max(...ys)).toBeLessThanOrEqual(90);
     expect(Math.min(...ys)).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe("trimSetlist", () => {
+  const sections = [
+    ...Array<string>(2).fill("오프닝"),
+    ...Array<string>(6).fill("빌드업"),
+    ...Array<string>(3).fill("피크"),
+    "감정 전환",
+    ...Array<string>(3).fill("앵콜"),
+  ];
+  const tracks = sections.map((setlistSection, i) =>
+    makeTrack({ id: `t${i}`, title: `노래${i}번`, setlistSection })
+  );
+
+  it("removes spares from the longest section and keeps the ending", () => {
+    const trimmed = trimSetlist(tracks, 12);
+    expect(trimmed).toHaveLength(12);
+    expect(trimmed[0].id).toBe("t0");
+    expect(trimmed.slice(-3).map((t) => t.id)).toEqual(["t12", "t13", "t14"]);
+    expect(new Set(trimmed.map((t) => t.setlistSection)).size).toBe(5);
+  });
+
+  it("prefers to keep songs named in the introduction", () => {
+    const trimmed = trimSetlist(tracks, 12, "노래7번에서 고조됩니다");
+    expect(trimmed.some((t) => t.id === "t7")).toBe(true);
+  });
+
+  it("leaves a short setlist untouched and never empties one", () => {
+    expect(trimSetlist(tracks, 20)).toHaveLength(15);
+    expect(trimSetlist(tracks.slice(0, 3), 1)).toHaveLength(1);
   });
 });

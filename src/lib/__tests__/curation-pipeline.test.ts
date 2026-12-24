@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { enrichTracksWithAniList } from "@/lib/anilist";
+import { enrichTracksWithAniList, simplifyWorkTitle } from "@/lib/anilist";
 import {
   generateFallbackPlaylist,
   hydrateTracks,
@@ -13,6 +13,7 @@ import {
   createYouTubePlaylist,
   decodeHtmlEntities,
   enrichTracksWithYouTube,
+  mentionsTrack,
 } from "@/lib/youtube";
 import { makePlaylist, makeTrack } from "./helpers";
 
@@ -47,7 +48,7 @@ describe("requestGeminiJson", () => {
       .mockResolvedValueOnce({ output_text: '{"ok":true}' });
     await expect(requestGeminiJson(params)).resolves.toEqual({ ok: true });
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create.mock.calls[0][1]).toMatchObject({ timeout_ms: 90_000 });
+    expect(create.mock.calls[0][1]).toMatchObject({ timeout_ms: 180_000 });
   });
 
   it("does not retry API failures and hides the raw reason", async () => {
@@ -163,6 +164,57 @@ describe("AniList enrichment", () => {
 
     await enrichTracksWithAniList(tracks);
     expect(fetchMock).toHaveBeenCalledTimes(12);
+  });
+});
+
+describe("work title fallback", () => {
+  it("drops episode names that AniList does not index", () => {
+    expect(
+      simplifyWorkTitle("Monogatari Series: Second Season - Koimonogatari")
+    ).toBe("Monogatari Series: Second Season");
+    expect(simplifyWorkTitle("Re:Zero")).toBe("Re:Zero");
+  });
+});
+
+describe("wrong video detection", () => {
+  const invented = makeTrack({
+    title: "きみの名前",
+    titleRomaji: "Kimi no Namae",
+    artist: "Chima",
+    artistRomaji: "Chima",
+  });
+
+  it("recognizes a video by title or artist in either script", () => {
+    expect(
+      mentionsTrack("Zenzenzense in Multilanguages #yourname", invented)
+    ).toBe(false);
+    expect(mentionsTrack("Chima - はじまりのしるし", invented)).toBe(true);
+    expect(mentionsTrack("KIMI NO NAMAE full", invented)).toBe(true);
+  });
+
+  it("flags the song instead of attaching an unrelated video", async () => {
+    vi.stubEnv("ANITUNE_STORAGE", "memory");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json({
+          items: url.includes("/search")
+            ? [
+                {
+                  id: { videoId: "zenzenzense" },
+                  snippet: {
+                    title: "Zenzenzense in Multilanguages",
+                    channelTitle: "someone",
+                  },
+                },
+              ]
+            : [],
+        })
+      )
+    );
+    const [track] = await enrichTracksWithYouTube([invented], { apiKey: "k" });
+    expect(track.youtubeVideoId).toBeNull();
+    expect(track.needsCheck).toBe(true);
   });
 });
 

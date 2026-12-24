@@ -414,7 +414,12 @@ export default function HomePage() {
         !t.coverImage && patch.youtubeVideoId && t.scene && t.scene !== "anime"
           ? `https://i.ytimg.com/vi/${patch.youtubeVideoId}/hqdefault.jpg`
           : t.coverImage;
-      return { ...t, ...patch, coverImage: fallbackCover };
+      return {
+        ...t,
+        ...patch,
+        needsCheck: undefined,
+        coverImage: fallbackCover,
+      };
     };
 
     setQueueTracks((prev) => prev.map(patchTrack));
