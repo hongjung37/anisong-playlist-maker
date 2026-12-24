@@ -30,6 +30,7 @@ import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
 import { SetlistArcChart } from "@/components/SetlistArcChart";
 import {
   arrangeByArc,
+  insertByArc,
   keepSectionsInPlace,
   moveTrack,
 } from "@/lib/setlist-arc";
@@ -171,6 +172,13 @@ function SetlistEditor({
   const [expandedTrackId, setExpandedTrackId] = useState<string | null>(null);
   const [showArc, setShowArc] = useState(true);
 
+  // 교체와 추가는 수십 초가 걸린다. 그동안 바뀐 내용(찾은 영상, 순서, 삭제)을
+  // 덮어쓰지 않도록 응답을 받은 시점의 셋리에 반영한다.
+  const latestPlaylistRef = useRef(playlist);
+  useEffect(() => {
+    latestPlaylistRef.current = playlist;
+  }, [playlist]);
+
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
   const utilityMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -294,11 +302,13 @@ function SetlistEditor({
       }
 
       const replacement = data.track;
-      const nextTracks = playlist.tracks.map((t) =>
-        t.id === track.id ? replacement : t
-      );
-      const updatedPlaylist = { ...playlist, tracks: nextTracks };
-      onUpdatePlaylist(updatedPlaylist);
+      const current = latestPlaylistRef.current;
+      onUpdatePlaylist({
+        ...current,
+        tracks: current.tracks.map((t) =>
+          t.id === track.id ? replacement : t
+        ),
+      });
       setSelectedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       setExpandedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       if (wasActive) {
@@ -307,9 +317,10 @@ function SetlistEditor({
       onNotify?.({
         message: `「${track.title}」 → 「${replacement.title}」 교체됨`,
         onUndo: () => {
+          const latest = latestPlaylistRef.current;
           onUpdatePlaylist({
-            ...updatedPlaylist,
-            tracks: updatedPlaylist.tracks.map((t) =>
+            ...latest,
+            tracks: latest.tracks.map((t) =>
               t.id === replacement.id ? track : t
             ),
           });
@@ -393,14 +404,31 @@ function SetlistEditor({
         throw new Error(data.error || "곡 추가에 실패했습니다.");
       }
 
-      onUpdatePlaylist({
-        ...playlist,
-        tracks: [...playlist.tracks, ...data.tracks],
-      });
+      const current = latestPlaylistRef.current;
+      const tracks = insertByArc(current.tracks, data.tracks);
+      const addedIds = new Set(data.tracks.map((t) => t.id));
+      onUpdatePlaylist({ ...current, tracks });
       setExtendInstruction("");
+
+      const perSection = new Map<string, number>();
+      for (const track of tracks) {
+        if (!addedIds.has(track.id)) continue;
+        const section = track.setlistSection ?? "셋리";
+        perSection.set(section, (perSection.get(section) ?? 0) + 1);
+      }
+      const summary = Array.from(perSection)
+        .map(([section, count]) => `${section} ${count}곡`)
+        .join(", ");
       onNotify?.({
         tone: "ok",
-        message: `${data.tracks.length}곡이 셋리에 추가되었습니다.`,
+        message: `${data.tracks.length}곡을 추가했습니다: ${summary}`,
+        onUndo: () => {
+          const latest = latestPlaylistRef.current;
+          onUpdatePlaylist({
+            ...latest,
+            tracks: latest.tracks.filter((t) => !addedIds.has(t.id)),
+          });
+        },
       });
     } catch (err) {
       setTrackActionError(

@@ -365,6 +365,164 @@ export function arrangeByArc(tracks: PlaylistTrack[]): PlaylistTrack[] {
   }));
 }
 
+const ARC_ORDER: ArcRole[] = ["opening", "build", "peak", "shift", "encore"];
+
+/**
+ * 섹션이 오프닝 → 앵콜 순서로 한 번씩만 지나가면 곡별 역할을, 읽을 수 없는
+ * 이름이 있거나 순서가 되돌아가는 셋리면 null을 돌려준다.
+ */
+function readArcRoles(tracks: PlaylistTrack[]): ArcRole[] | null {
+  const roles: ArcRole[] = [];
+  for (const track of ensureSections(tracks)) {
+    const role = resolveArcRole(track.setlistSection);
+    const previous = roles[roles.length - 1];
+    if (!role) return null;
+    if (previous && ARC_ORDER.indexOf(role) < ARC_ORDER.indexOf(previous)) {
+      return null;
+    }
+    roles.push(role);
+  }
+  return roles;
+}
+
+/**
+ * 곡을 더했을 때 어느 섹션이 모자라는지 계산한다. 결과의 길이는 항상 addCount다.
+ * 섹션이 뒤섞인 셋리는 끼워 넣을 자리를 정할 수 없어 null이다.
+ */
+export function planAddedRoles(
+  tracks: PlaylistTrack[],
+  addCount: number
+): ArcRole[] | null {
+  const existing = readArcRoles(tracks);
+  if (!existing) return null;
+
+  const missing = new Map<ArcRole, number>(ARC_ORDER.map((role) => [role, 0]));
+  for (const role of planArcRoles(existing.length + addCount)) {
+    missing.set(role, missing.get(role)! + 1);
+  }
+  for (const role of existing) missing.set(role, missing.get(role)! - 1);
+
+  const added: ArcRole[] = [];
+  while (added.length < addCount) {
+    const role = ARC_ORDER.reduce((a, b) =>
+      missing.get(b)! > missing.get(a)! ? b : a
+    );
+    missing.set(role, missing.get(role)! - 1);
+    added.push(role);
+  }
+  return added.sort((a, b) => ARC_ORDER.indexOf(a) - ARC_ORDER.indexOf(b));
+}
+
+/**
+ * 후보에서 필요한 섹션만큼 곡을 고르고 섹션 이름을 확정한다. AI가 붙인 섹션이
+ * 필요한 자리와 맞으면 그대로 쓰고, 남는 자리는 에너지가 어울리는 곡으로 채운다.
+ */
+export function assignRoles(
+  candidates: PlaylistTrack[],
+  roles: ArcRole[]
+): PlaylistTrack[] {
+  const rest = [...candidates];
+  const picked: Array<{ track: PlaylistTrack; role: ArcRole }> = [];
+  const openRoles: ArcRole[] = [];
+
+  for (const role of roles) {
+    const at = rest.findIndex(
+      (track) => resolveArcRole(track.setlistSection) === role
+    );
+    if (at < 0) openRoles.push(role);
+    else picked.push({ track: rest.splice(at, 1)[0], role });
+  }
+
+  const fillers = rest
+    .slice(0, openRoles.length)
+    .sort((a, b) => estimateEnergy(a) - estimateEnergy(b));
+  openRoles
+    .slice(0, fillers.length)
+    .sort((a, b) => targetEnergy(a, 0.5) - targetEnergy(b, 0.5))
+    .forEach((role, i) => picked.push({ track: fillers[i], role }));
+
+  return picked
+    .sort((a, b) => ARC_ORDER.indexOf(a.role) - ARC_ORDER.indexOf(b.role))
+    .map(({ track, role }) => ({
+      ...track,
+      setlistSection: ARC_ROLE_LABELS[role],
+    }));
+}
+
+/**
+ * 새 곡을 같은 섹션 안에서 앞뒤 곡과 가장 매끄럽게 이어지는 자리에 끼워 넣는다.
+ * 기존 곡끼리의 순서, 첫 곡, 앵콜의 마지막 곡은 바뀌지 않는다. 자리를 정할 수 없는
+ * 셋리에는 마지막 섹션을 이어 가는 곡으로 뒤에 붙인다.
+ */
+export function insertByArc(
+  tracks: PlaylistTrack[],
+  added: PlaylistTrack[]
+): PlaylistTrack[] {
+  const result = [...ensureSections(tracks)];
+  const canPlace =
+    readArcRoles(result) !== null &&
+    added.every((track) => resolveArcRole(track.setlistSection));
+  if (!canPlace) {
+    const lastSection = result[result.length - 1]?.setlistSection;
+    return [
+      ...result,
+      ...added.map((track) => ({
+        ...track,
+        setlistSection: lastSection ?? track.setlistSection,
+      })),
+    ];
+  }
+
+  for (const track of added) {
+    const role = resolveArcRole(track.setlistSection)!;
+    const roles = result.map((item) => resolveArcRole(item.setlistSection)!);
+    const start = roles.indexOf(role);
+    if (start < 0) {
+      const next = roles.findIndex(
+        (item) => ARC_ORDER.indexOf(item) > ARC_ORDER.indexOf(role)
+      );
+      result.splice(next < 0 ? result.length : next, 0, track);
+      continue;
+    }
+
+    const end = roles.lastIndexOf(role);
+    const from = start === 0 ? 1 : start;
+    // 한 곡뿐인 셋리에서는 첫 곡을 지키는 쪽이 먼저다.
+    const to = Math.max(from, role === "encore" ? end : end + 1);
+    let best = to;
+    let bestCost = Infinity;
+    for (let at = from; at <= to; at += 1) {
+      const cost = insertionCost(result[at - 1], track, result[at]);
+      // 비용이 같으면 뒤쪽에 둔다.
+      if (cost <= bestCost) {
+        bestCost = cost;
+        best = at;
+      }
+    }
+    result.splice(best, 0, {
+      ...track,
+      setlistSection: result[Math.min(best, end)].setlistSection,
+    });
+  }
+  return result;
+}
+
+/** 끼워 넣어서 늘어나는 에너지 굴곡. 같은 아티스트와 붙는 자리는 피한다. */
+function insertionCost(
+  before: PlaylistTrack | undefined,
+  track: PlaylistTrack,
+  after: PlaylistTrack | undefined
+): number {
+  const gap = (a: PlaylistTrack, b: PlaylistTrack) =>
+    Math.abs(estimateEnergy(a) - estimateEnergy(b)) +
+    (a.artist === b.artist ? 40 : 0);
+  return (
+    (before ? gap(before, track) : 0) +
+    (after ? gap(track, after) : 0) -
+    (before && after ? gap(before, after) : 0)
+  );
+}
+
 /** 같은 아티스트가 연달아 나오면 에너지가 비슷한 다른 곡과 자리를 바꾼다. */
 function separateNeighbors(tracks: PlaylistTrack[]) {
   const clashes = (i: number) =>

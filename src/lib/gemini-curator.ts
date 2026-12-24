@@ -5,9 +5,12 @@ import { requestGeminiJson } from "@/lib/server/gemini";
 import {
   ARC_ROLE_LABELS,
   arrangeByArc,
+  assignRoles,
   ensureSections,
   estimateEnergy,
+  planAddedRoles,
   trimSetlist,
+  type ArcRole,
 } from "@/lib/setlist-arc";
 import { getRatingWeight } from "@/lib/watched-anime-store";
 import { buildTrackCacheKeys } from "@/lib/youtube-cache";
@@ -1231,6 +1234,20 @@ const ExtendResponseSchema = z.object({
   tracks: z.array(TrackSchema).min(1),
 });
 
+/** 모자란 섹션을 "빌드업 2곡, 피크 1곡"처럼 적는다. */
+function describeAddedRoles(roles: ArcRole[]): string {
+  return Array.from(new Set(roles))
+    .map(
+      (role) =>
+        `${ARC_ROLE_LABELS[role]} ${roles.filter((r) => r === role).length}곡`
+    )
+    .join(", ");
+}
+
+/**
+ * 추가할 곡을 고른다. 섹션 이름은 AI의 답과 상관없이 셋리에 모자란 자리에 맞춰
+ * 확정하므로, 화면은 insertByArc로 그 섹션 안에 끼워 넣기만 하면 된다.
+ */
 export async function extendPlaylistWithGemini(params: {
   currentPlaylist: GeneratedPlaylist;
   addCount: number;
@@ -1258,6 +1275,11 @@ export async function extendPlaylistWithGemini(params: {
   const existingRefs = toExcludedTrackRefs(currentPlaylist.tracks);
   const idOffset = Date.now() % 100000;
   const apiKey = process.env.GEMINI_API_KEY;
+  const addedRoles = planAddedRoles(currentPlaylist.tracks, addCount);
+  const selectTracks = (candidates: PlaylistTrack[]) =>
+    addedRoles
+      ? assignRoles(candidates, addedRoles)
+      : candidates.slice(0, addCount);
 
   if (!apiKey) {
     const scenePool = FALLBACK_CATALOG.filter((item) =>
@@ -1277,13 +1299,15 @@ export async function extendPlaylistWithGemini(params: {
           setlistSection: raw.setlistSection ?? "앵콜 확장",
         };
       });
-    return hydrateTracks(picked, knownTracks, userKnownKeys, idOffset);
+    return selectTracks(
+      hydrateTracks(picked, knownTracks, userKnownKeys, idOffset)
+    );
   }
 
   const existingSummary = currentPlaylist.tracks
     .map(
       (t, i) =>
-        `${i + 1}. ${t.title} - ${t.artist} [${t.animeTitle} · ${t.themeLabel} · ${t.bpmVibe}]`
+        `${i + 1}. ${t.title} - ${t.artist} [${t.setlistSection ? `${t.setlistSection} · ` : ""}${t.animeTitle} · ${t.themeLabel} · ${t.bpmVibe}]`
     )
     .join("\n");
 
@@ -1292,7 +1316,11 @@ export async function extendPlaylistWithGemini(params: {
     ? "반드시 실제로 존재하는 애니메이션 공식 타이업 곡만 반환하세요."
     : `반드시 허용된 씬(${formatSceneNames(scenes)})에 속하는 실존 곡만 반환하세요.`;
 
-  const userPrompt = `기존 ${isAnimeOnly ? "애니송 " : ""}플레이리스트의 뒷부분을 자연스럽게 이어가는 추가 트랙 ${requestCount}곡(중복 제외 후 ${addCount}곡 선별)을 추천해 주세요.
+  const placementLine = addedRoles
+    ? `- 새 곡은 뒤에 붙이지 않고 기존 섹션 사이에 끼워 넣습니다. 필요한 자리: ${describeAddedRoles(addedRoles)}. 각 곡의 setlistSection과 energy를 들어갈 자리에 맞추고, 여유분도 이 섹션 중에서 고르세요.`
+    : "- 새 곡은 셋리 맨 뒤에 붙습니다. 마지막 곡의 분위기를 이어 가고 오프닝이나 피크로 되돌아가지 마세요.";
+
+  const userPrompt = `기존 ${isAnimeOnly ? "애니송 " : ""}플레이리스트${addedRoles ? "에 끼워 넣을" : "의 뒷부분을 자연스럽게 이어가는"} 추가 트랙 ${requestCount}곡(중복 제외 후 ${addCount}곡 선별)을 추천해 주세요.
 
 [기존 플레이리스트 정보]
 - 제목: ${currentPlaylist.title}
@@ -1301,15 +1329,17 @@ export async function extendPlaylistWithGemini(params: {
 - 기존 트랙 목록 (절대 중복 선곡 금지):
 ${existingSummary}
 
-- 추가 지시사항: ${instruction?.trim() ? instruction.trim() : "기존 셋리의 사운드 결, 에너지, 감정선을 자연스럽게 이어가면서 신선한 곡으로 후반부와 앵콜을 확장해 주세요."}
+${placementLine}
+- 추가 지시사항: ${instruction?.trim() ? instruction.trim() : "기존 셋리의 사운드 결, 에너지, 감정선에 자연스럽게 어울리는 신선한 곡을 골라 주세요."}
+- 정식 곡명이 확실하지 않은 곡은 넣지 말고, 확실히 아는 다른 곡으로 바꾸세요.
 
 ${sceneConstraint}`;
 
   const parsed = await requestGeminiJson({
     apiKey,
     systemInstruction: isAnimeOnly
-      ? "당신은 일본 애니메이션 음악 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 뒷 흐름을 매끄럽게 잇는 실존 애니송만 선별하세요."
-      : `당신은 일본 서브컬처 음악(${formatSceneNames(scenes)}) 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 뒷 흐름을 매끄럽게 잇는 실존 곡만 선별하세요.`,
+      ? "당신은 일본 애니메이션 음악 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 흐름을 매끄럽게 잇는 실존 애니송만 선별하세요."
+      : `당신은 일본 서브컬처 음악(${formatSceneNames(scenes)}) 전문 큐레이터 'AniTune'입니다. 기존 트랙 목록과 절대 중복되지 않으면서 셋리의 흐름을 매끄럽게 잇는 실존 곡만 선별하세요.`,
     input: userPrompt,
     jsonSchema: buildExtendJsonSchema(scenes, vocalMode),
     validator: ExtendResponseSchema,
@@ -1323,5 +1353,5 @@ ${sceneConstraint}`;
   const nonDuplicate = hydrated.filter(
     (t) => !isTrackExcluded(t, existingRefs)
   );
-  return (nonDuplicate.length > 0 ? nonDuplicate : hydrated).slice(0, addCount);
+  return selectTracks(nonDuplicate.length > 0 ? nonDuplicate : hydrated);
 }
