@@ -370,6 +370,7 @@ export function TasteProfilePanel({
                       <button
                         key={step.level}
                         type="button"
+                        aria-pressed={active}
                         disabled={!useTasteDna}
                         onClick={() => onChangeFamiliarity(step.level)}
                         className={`flex flex-col items-center rounded-[2px] border py-1.5 text-center transition ${

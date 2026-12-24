@@ -1374,7 +1374,7 @@ export function PlaylistPlayer({
                   value={muted ? 0 : volume}
                   aria-label="볼륨"
                   onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                  className="h-1 w-16 shrink-0 cursor-pointer accent-accent"
+                  className="h-6 w-16 shrink-0 cursor-pointer accent-accent"
                 />
               </div>
             </div>
@@ -1734,7 +1734,7 @@ export function PlaylistPlayer({
                     value={muted ? 0 : volume}
                     aria-label="볼륨"
                     onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    className="h-1 w-20 cursor-pointer accent-accent"
+                    className="h-6 w-20 cursor-pointer accent-accent"
                   />
                 </div>
 

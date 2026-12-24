@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, KeyRound, Keyboard, LogOut } from "lucide-react";
+import { returnFocusToMenuButton } from "@/components/ui/menu-focus";
 import { YouTubeQuotaBadge } from "@/components/YouTubeQuotaBadge";
 import type { AuthStatus, YouTubeQuotaStatus } from "@/types/playlist";
 
@@ -40,7 +41,9 @@ export function ToolsMenu({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      returnFocusToMenuButton();
+      setOpen(false);
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -51,11 +54,10 @@ export function ToolsMenu({
   }, [open]);
 
   return (
-    <div ref={menuRef} className="relative">
+    <div ref={menuRef} data-menu className="relative">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-haspopup="menu"
         aria-expanded={open}
         className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-[2px] border border-hairline-strong bg-transparent px-2.5 text-[13px] font-medium text-ink transition hover:border-ink hover:bg-accent-soft"
       >

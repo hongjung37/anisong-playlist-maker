@@ -41,6 +41,8 @@ import type {
 const LEGACY_TASTE_KEY = "anitune_taste_profile_v1";
 const LEGACY_PLAYLIST_KEY = "anitune_last_playlist_v1";
 
+const KEEPALIVE_MAX_BYTES = 60_000;
+
 type ActiveView = "setlist" | "archive";
 
 /** 제목은 샘플 셋리끼리 같을 수 있으므로 담긴 곡까지 비교한다. */
@@ -129,6 +131,10 @@ export default function HomePage() {
 
   const [saveFailed, setSaveFailed] = useState(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 서버가 아직 받았다고 답하지 않은 셋리 */
+  const unsavedRef = useRef<{ playlist: GeneratedPlaylist | null } | null>(
+    null
+  );
   const builderRef = useRef<PlaylistBuilderHandle | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<PlaylistPlayerHandle | null>(null);
@@ -138,6 +144,37 @@ export default function HomePage() {
     toastSeqRef.current += 1;
     setToast({ id: toastSeqRef.current, ...next });
   }, []);
+
+  const saveNow = useCallback(async (options?: { leaving?: boolean }) => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    const unsaved = unsavedRef.current;
+    if (!unsaved) return;
+    const body = JSON.stringify({ lastPlaylist: unsaved.playlist });
+    try {
+      const res = await fetch("/api/user/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body,
+        // 페이지를 떠난 뒤에도 전송을 마친다. 브라우저가 64KB까지만 받아 준다.
+        keepalive:
+          options?.leaving && new Blob([body]).size < KEEPALIVE_MAX_BYTES,
+      });
+      if (res.ok && unsavedRef.current === unsaved) unsavedRef.current = null;
+      setSaveFailed(!res.ok);
+    } catch {
+      setSaveFailed(true);
+    }
+  }, []);
+
+  // 고친 직후 새로고침하거나 로그인하러 떠나면 기다리던 저장이 사라진다.
+  useEffect(() => {
+    const onPageHide = () => void saveNow({ leaving: true });
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      void saveNow({ leaving: true });
+    };
+  }, [saveNow]);
 
   // 늦게 도착한 상태 응답이 그 사이 새로 만든 셋리를 덮어쓰지 않게 하는 순번
   const stateRequestRef = useRef(0);
@@ -269,7 +306,6 @@ export default function HomePage() {
     return () => {
       active = false;
       window.removeEventListener("anitune:quota-updated", refreshQuota);
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
   }, [fetchAuthAndUserState]);
 
@@ -344,19 +380,9 @@ export default function HomePage() {
   };
 
   const syncPlaylistToServer = (next: GeneratedPlaylist | null) => {
+    unsavedRef.current = { playlist: next };
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch("/api/user/state", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lastPlaylist: next }),
-        });
-        setSaveFailed(!res.ok);
-      } catch {
-        setSaveFailed(true);
-      }
-    }, 350);
+    syncTimerRef.current = setTimeout(() => void saveNow(), 350);
   };
 
   const updatePlaylist = (next: GeneratedPlaylist | null) => {
@@ -369,9 +395,34 @@ export default function HomePage() {
     syncPlaylistToServer(next);
   };
 
+  /** 다른 셋리로 넘어간다. 앞 셋리의 "실행 취소"가 새 셋리를 덮지 않게 한다. */
+  const startNewEditor = () => {
+    setPlaylistEpoch((n) => n + 1);
+    setToast(null);
+  };
+
+  /**
+   * 응답을 기다린 뒤나 "실행 취소"에서 셋리를 고칠 때 쓴다. 그 사이 바뀐 내용
+   * 위에 적용하고, 다른 셋리로 넘어갔으면 아무것도 하지 않는다.
+   */
+  const latestRef = useRef({ playlist, playlistEpoch, updatePlaylist });
+  useEffect(() => {
+    latestRef.current = { playlist, playlistEpoch, updatePlaylist };
+  });
+  const editLatestPlaylist = (
+    edit: (latest: GeneratedPlaylist) => GeneratedPlaylist
+  ): boolean => {
+    const latest = latestRef.current;
+    if (!latest.playlist || latest.playlistEpoch !== playlistEpoch) {
+      return false;
+    }
+    latest.updatePlaylist(edit(latest.playlist));
+    return true;
+  };
+
   const openHistoryPlaylist = (next: GeneratedPlaylist) => {
     setQueueMatchesViewed(isSameSetlist(next, playingPlaylistSnapshot));
-    setPlaylistEpoch((n) => n + 1);
+    startNewEditor();
     setPlaylist(next);
     setActiveView("setlist");
     syncPlaylistToServer(next);
@@ -379,7 +430,7 @@ export default function HomePage() {
 
   const handleReturnToPlayingSetlist = () => {
     if (playingPlaylistSnapshot && !queueMatchesViewed) {
-      setPlaylistEpoch((n) => n + 1);
+      startNewEditor();
       setPlaylist(playingPlaylistSnapshot);
       setQueueMatchesViewed(true);
       syncPlaylistToServer(playingPlaylistSnapshot);
@@ -501,6 +552,20 @@ export default function HomePage() {
     }
   };
 
+  /** 서버가 이미 저장한 새 셋리를 화면에 띄운다. */
+  const showGenerated = ({
+    playlistHistory: updatedHistory,
+    ...generated
+  }: GeneratedPlaylist & { playlistHistory?: PlaylistHistoryEntry[] }) => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    unsavedRef.current = null;
+    setQueueMatchesViewed(false);
+    startNewEditor();
+    setPlaylist(generated);
+    setSaveFailed(false);
+    if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
+  };
+
   // 만드는 중에도 월드컵 결과 화면에서는 생성을 다시 누를 수 있다.
   const generatingRef = useRef(false);
 
@@ -515,6 +580,9 @@ export default function HomePage() {
     }
     generatingRef.current = true;
     stateRequestRef.current += 1;
+    // 기다리던 저장이 새 셋리를 나중에 덮어쓰지 않도록 먼저 보낸다.
+    void saveNow();
+    startNewEditor();
     setStateStatus("ready");
     setLoading(true);
     setGenerationProgress({
@@ -542,15 +610,11 @@ export default function HomePage() {
           throw new Error(data.error || "플레이리스트 생성에 실패했습니다.");
         }
 
-        const { playlistHistory: updatedHistory, ...generated } =
+        showGenerated(
           data as GeneratedPlaylist & {
             playlistHistory?: PlaylistHistoryEntry[];
-          };
-        setQueueMatchesViewed(false);
-        setPlaylistEpoch((n) => n + 1);
-        setPlaylist(generated);
-        setSaveFailed(false);
-        if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
+          }
+        );
         return;
       }
 
@@ -603,12 +667,7 @@ export default function HomePage() {
         throw new Error("서버 응답에서 완성된 플레이리스트를 받지 못했습니다.");
       }
 
-      const { playlistHistory: updatedHistory, ...generated } = finalPayload;
-      setQueueMatchesViewed(false);
-      setPlaylistEpoch((n) => n + 1);
-      setPlaylist(generated);
-      setSaveFailed(false);
-      if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
+      showGenerated(finalPayload);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "요청 처리 중 오류가 발생했습니다."
@@ -622,6 +681,8 @@ export default function HomePage() {
   };
 
   const handleLogout = async (provider: "youtube" | "spotify") => {
+    // 계정이 바뀐 뒤에 저장하면 다른 보관함에 들어간다.
+    await saveNow();
     await fetch(`/api/auth/${provider}/logout`, { method: "POST" });
     await fetchAuthAndUserState();
   };
@@ -823,7 +884,7 @@ export default function HomePage() {
             </span>
             <button
               type="button"
-              onClick={() => syncPlaylistToServer(playlist)}
+              onClick={() => void saveNow()}
               className="font-semibold underline underline-offset-4"
             >
               다시 저장
@@ -883,6 +944,7 @@ export default function HomePage() {
             onTogglePlayPause={() => playerRef.current?.togglePlayPause()}
             onReplaceActiveTrack={handleReplaceActiveTrack}
             onUpdatePlaylist={updatePlaylist}
+            onEditLatest={editLatestPlaylist}
             onNotify={showToast}
             onGenerateSpinoff={(req) => void handleGenerate(req)}
             onOpenSetup={() => setSetupOpen(true)}

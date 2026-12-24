@@ -246,6 +246,7 @@ export function TrackRow({
         {/* Right Actions: Play/Pause + Hover Reroll + Overflow Menu */}
         <div
           className="relative flex shrink-0 items-center gap-1"
+          data-menu
           data-track-menu
         >
           {playableOnWeb && (
@@ -311,6 +312,7 @@ export function TrackRow({
             type="button"
             onClick={onToggleMenu}
             aria-label="트랙 더보기"
+            aria-expanded={isMenuOpen}
             className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-muted transition hover:bg-accent-soft hover:text-ink"
           >
             <MoreHorizontal className="h-4 w-4" />

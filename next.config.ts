@@ -18,6 +18,8 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // E2E는 실행 중인 앱의 .next를 덮어쓰지 않도록 다른 폴더에 빌드한다.
+  distDir: process.env.ANITUNE_DIST_DIR || ".next",
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,

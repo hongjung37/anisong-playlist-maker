@@ -28,6 +28,7 @@ import { TrackRow } from "@/components/TrackRow";
 import type { ToastState } from "@/components/UndoToast";
 import { GenerationProgress } from "@/components/GenerationProgress";
 import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
+import { returnFocusToMenuButton } from "@/components/ui/menu-focus";
 import { SetlistArcChart } from "@/components/SetlistArcChart";
 import {
   arrangeByArc,
@@ -115,6 +116,10 @@ interface SetlistEditorProps {
     stopPlaying?: boolean
   ) => void;
   onUpdatePlaylist: (updated: GeneratedPlaylist) => void;
+  /** 가장 최근 셋리를 고친다. 그 사이 다른 셋리로 넘어갔으면 false. */
+  onEditLatest: (
+    edit: (latest: GeneratedPlaylist) => GeneratedPlaylist
+  ) => boolean;
   onNotify?: (toast: Omit<ToastState, "id">) => void;
   onKnownTracksChanged?: () => void;
   onGenerateSpinoff?: (request: PlaylistGenerateRequest) => void;
@@ -132,6 +137,7 @@ function SetlistEditor({
   onTogglePlayPause,
   onReplaceActiveTrack,
   onUpdatePlaylist,
+  onEditLatest,
   onNotify,
   onKnownTracksChanged,
   onGenerateSpinoff,
@@ -180,13 +186,6 @@ function SetlistEditor({
   const [expandedTrackId, setExpandedTrackId] = useState<string | null>(null);
   const [showArc, setShowArc] = useState(true);
 
-  // 교체와 추가는 수십 초가 걸린다. 그동안 바뀐 내용(찾은 영상, 순서, 삭제)을
-  // 덮어쓰지 않도록 응답을 받은 시점의 셋리에 반영한다.
-  const latestPlaylistRef = useRef(playlist);
-  useEffect(() => {
-    latestPlaylistRef.current = playlist;
-  }, [playlist]);
-
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
   const utilityMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -206,6 +205,7 @@ function SetlistEditor({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        returnFocusToMenuButton();
         setSaveMenuOpen(false);
         setUtilityMenuOpen(false);
         setOpenActionMenuTrackId(null);
@@ -257,14 +257,12 @@ function SetlistEditor({
     onUpdatePlaylist({ ...playlist, tracks, orderBeforeArrange });
     onNotify?.({
       message,
-      onUndo: () => {
-        const latest = latestPlaylistRef.current;
-        onUpdatePlaylist({
+      onUndo: () =>
+        onEditLatest((latest) => ({
           ...latest,
           tracks: restoreOrder(latest.tracks, previousOrder),
           orderBeforeArrange: previousSaved,
-        });
-      },
+        })),
     });
   };
 
@@ -341,8 +339,11 @@ function SetlistEditor({
       }
 
       const replacement = data.track;
-      const current = latestPlaylistRef.current;
-      onUpdatePlaylist(replaceTrack(current, track.id, replacement));
+      // 교체는 수십 초가 걸린다. 그동안 바뀐 순서나 제목 위에 반영한다.
+      const applied = onEditLatest((latest) =>
+        replaceTrack(latest, track.id, replacement)
+      );
+      if (!applied) return;
       setSelectedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       setExpandedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       if (wasActive) {
@@ -351,8 +352,7 @@ function SetlistEditor({
       onNotify?.({
         message: `「${track.title}」 → 「${replacement.title}」 교체됨`,
         onUndo: () => {
-          const latest = latestPlaylistRef.current;
-          onUpdatePlaylist(replaceTrack(latest, replacement.id, track));
+          onEditLatest((latest) => replaceTrack(latest, replacement.id, track));
           if (wasActive) {
             onReplaceActiveTrack(track.id);
           }
@@ -394,12 +394,12 @@ function SetlistEditor({
         throw new Error(data.error || "아는 곡 저장에 실패했습니다.");
       }
 
-      onUpdatePlaylist({
-        ...playlist,
-        tracks: playlist.tracks.map((t) =>
+      onEditLatest((latest) => ({
+        ...latest,
+        tracks: latest.tracks.map((t) =>
           t.id === track.id ? { ...t, inUserLibrary: nextKnown } : t
         ),
-      });
+      }));
       onKnownTracksChanged?.();
     } catch (err) {
       setTrackActionError(
@@ -433,10 +433,14 @@ function SetlistEditor({
         throw new Error(data.error || "곡 추가에 실패했습니다.");
       }
 
-      const current = latestPlaylistRef.current;
-      const tracks = insertByArc(current.tracks, data.tracks);
-      const addedIds = new Set(data.tracks.map((t) => t.id));
-      onUpdatePlaylist({ ...current, tracks });
+      const added = data.tracks;
+      const addedIds = new Set(added.map((t) => t.id));
+      let tracks: PlaylistTrack[] = [];
+      const applied = onEditLatest((latest) => {
+        tracks = insertByArc(latest.tracks, added);
+        return { ...latest, tracks };
+      });
+      if (!applied) return;
       setExtendInstruction("");
 
       const perSection = new Map<string, number>();
@@ -450,14 +454,12 @@ function SetlistEditor({
         .join(", ");
       onNotify?.({
         tone: "ok",
-        message: `${data.tracks.length}곡을 추가했습니다: ${summary}`,
-        onUndo: () => {
-          const latest = latestPlaylistRef.current;
-          onUpdatePlaylist({
+        message: `${added.length}곡을 추가했습니다: ${summary}`,
+        onUndo: () =>
+          onEditLatest((latest) => ({
             ...latest,
             tracks: latest.tracks.filter((t) => !addedIds.has(t.id)),
-          });
-        },
+          })),
       });
     } catch (err) {
       setTrackActionError(
@@ -476,10 +478,9 @@ function SetlistEditor({
     if (!removedTrack) return;
 
     const next = playlist.tracks.filter((t) => t.id !== trackId);
-    const updatedPlaylist = { ...playlist, tracks: next };
     const wasActive = effectiveActiveTrackId === trackId;
 
-    onUpdatePlaylist(updatedPlaylist);
+    onUpdatePlaylist({ ...playlist, tracks: next });
     if (selectedTrackId === trackId) {
       const neighbor = next[Math.min(removedIdx, next.length - 1)];
       if (neighbor) focusTrack(neighbor.id);
@@ -496,11 +497,15 @@ function SetlistEditor({
     onNotify?.({
       message: `「${removedTrack.title}」 삭제됨`,
       onUndo: () => {
-        const restored = [...next];
-        const at = Math.min(removedIdx, restored.length);
-        restored.splice(at, 0, removedTrack);
-        onUpdatePlaylist({ ...updatedPlaylist, tracks: restored });
-        if (wasActive) {
+        const applied = onEditLatest((latest) => ({
+          ...latest,
+          tracks: [
+            ...latest.tracks.slice(0, removedIdx),
+            removedTrack,
+            ...latest.tracks.slice(removedIdx),
+          ],
+        }));
+        if (applied && wasActive) {
           onReplaceActiveTrack(removedTrack.id);
         }
       },
@@ -891,9 +896,10 @@ function SetlistEditor({
               </button>
 
               {/* Unified Save Dropdown */}
-              <div ref={saveMenuRef} className="relative">
+              <div ref={saveMenuRef} data-menu className="relative">
                 <button
                   type="button"
+                  aria-expanded={saveMenuOpen}
                   onClick={() => setSaveMenuOpen((prev) => !prev)}
                   disabled={exportingPlatform !== null}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper px-3 py-2 text-xs font-medium text-ink transition hover:border-ink hover:bg-accent-soft disabled:opacity-50"
@@ -1037,9 +1043,10 @@ function SetlistEditor({
               </div>
 
               {/* Copy / File Export Dropdown */}
-              <div ref={utilityMenuRef} className="relative">
+              <div ref={utilityMenuRef} data-menu className="relative">
                 <button
                   type="button"
+                  aria-expanded={utilityMenuOpen}
                   onClick={() => setUtilityMenuOpen((prev) => !prev)}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs font-medium text-muted transition hover:border-ink hover:text-ink"
                 >
@@ -1215,6 +1222,7 @@ function SetlistEditor({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                aria-pressed={themeFilter === "ALL"}
                 onClick={() => setThemeFilter("ALL")}
                 className={`border-b-[1.5px] pb-1 text-xs transition ${
                   themeFilter === "ALL"
@@ -1228,6 +1236,7 @@ function SetlistEditor({
                 <button
                   key={type}
                   type="button"
+                  aria-pressed={themeFilter === type}
                   onClick={() => setThemeFilter(type)}
                   className={`border-b-[1.5px] pb-1 text-xs transition ${
                     themeFilter === type
@@ -1285,6 +1294,7 @@ function SetlistEditor({
             >
               <button
                 type="button"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 className={`rounded-[1px] px-2.5 py-0.5 text-xs font-medium transition ${
                   viewMode === "list"
@@ -1296,6 +1306,7 @@ function SetlistEditor({
               </button>
               <button
                 type="button"
+                aria-pressed={viewMode === "covers"}
                 onClick={() => setViewMode("covers")}
                 className={`rounded-[1px] px-2.5 py-0.5 text-xs font-medium transition ${
                   viewMode === "covers"
@@ -1463,7 +1474,10 @@ function SetlistEditor({
                       prev === track.id ? null : track.id
                     )
                   }
-                  onCloseMenu={() => setOpenActionMenuTrackId(null)}
+                  onCloseMenu={() => {
+                    returnFocusToMenuButton();
+                    setOpenActionMenuTrackId(null);
+                  }}
                   onToggleSpinoff={() =>
                     setOpenSpinoffTrackId((prev) =>
                       prev === track.id ? null : track.id

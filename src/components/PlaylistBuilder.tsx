@@ -602,6 +602,7 @@ export function PlaylistBuilder({
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleVocaloidModeChange(opt.value)}
                       className={`rounded-[2px] border px-2 py-1 text-[11px] font-medium transition ${
                         active
@@ -626,7 +627,7 @@ export function PlaylistBuilder({
               <button
                 type="button"
                 onClick={() => setTournamentOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-ink underline-offset-4 hover:underline"
+                className="inline-flex min-h-6 items-center gap-1 text-xs font-medium text-ink underline-offset-4 hover:underline"
               >
                 <Trophy className="h-3 w-3 text-muted" />
                 8강 월드컵
@@ -844,6 +845,7 @@ export function PlaylistBuilder({
                       <button
                         key={seed}
                         type="button"
+                        aria-pressed={active}
                         onClick={() =>
                           active ? removeSeed(seed) : addSeed(seed)
                         }
@@ -867,6 +869,7 @@ export function PlaylistBuilder({
                       <button
                         key={seed}
                         type="button"
+                        aria-pressed={active}
                         onClick={() =>
                           active ? removeSeed(seed) : addSeed(seed)
                         }
@@ -890,6 +893,7 @@ export function PlaylistBuilder({
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
+                  aria-expanded={activeSeedDrawer === "watched"}
                   onClick={() =>
                     setActiveSeedDrawer((prev) =>
                       prev === "watched" ? null : "watched"
@@ -912,6 +916,7 @@ export function PlaylistBuilder({
 
                 <button
                   type="button"
+                  aria-expanded={activeSeedDrawer === "anilist"}
                   onClick={() =>
                     setActiveSeedDrawer((prev) =>
                       prev === "anilist" ? null : "anilist"
@@ -980,6 +985,7 @@ export function PlaylistBuilder({
                         <button
                           key={opt.value}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setWatchedAnimeMode(opt.value)}
                           className={`rounded-[2px] border py-1 text-[11px] font-medium transition ${
                             active
@@ -1008,6 +1014,7 @@ export function PlaylistBuilder({
                 <button
                   key={mood}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleMood(mood)}
                   className={`rounded-[2px] border px-2.5 py-1 text-xs font-medium transition ${
                     active
@@ -1028,6 +1035,7 @@ export function PlaylistBuilder({
                 <button
                   key={num}
                   type="button"
+                  aria-pressed={trackCount === num}
                   onClick={() => setTrackCount(num)}
                   className={`w-12 rounded-[2px] border py-1 text-xs font-semibold tabular-nums transition ${
                     trackCount === num
@@ -1046,6 +1054,7 @@ export function PlaylistBuilder({
         <div className="py-4">
           <button
             type="button"
+            aria-expanded={dnaDrawerOpen}
             onClick={() => setDnaDrawerOpen((prev) => !prev)}
             className="flex w-full items-center justify-between gap-3 text-left"
           >
@@ -1086,6 +1095,7 @@ export function PlaylistBuilder({
         <div className="py-4">
           <button
             type="button"
+            aria-expanded={advancedOpen}
             onClick={() => setAdvancedOpen((prev) => !prev)}
             className="flex w-full items-center justify-between gap-3 text-left"
           >
@@ -1125,6 +1135,7 @@ export function PlaylistBuilder({
                       <button
                         key={genre}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => toggleGenre(genre)}
                         className={`rounded-[2px] border px-2 py-1 text-xs font-medium transition ${
                           active
@@ -1151,6 +1162,7 @@ export function PlaylistBuilder({
                       <button
                         key={opt.value}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => toggleThemeType(opt.value)}
                         className={`flex min-w-[58px] flex-1 flex-col items-center rounded-[2px] border px-2 py-1.5 text-center transition ${
                           active
@@ -1217,7 +1229,7 @@ export function PlaylistBuilder({
                   onChange={(e) =>
                     setPopularityLevel(Number(e.target.value) as PopularityLevel)
                   }
-                  className="mb-2 h-1 w-full cursor-pointer accent-accent"
+                  className="h-6 w-full cursor-pointer accent-accent"
                 />
                 <div className="grid grid-cols-4 gap-1">
                   {POPULARITY_STEPS.map((step) => {
@@ -1226,6 +1238,7 @@ export function PlaylistBuilder({
                       <button
                         key={step.level}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setPopularityLevel(step.level)}
                         className={`rounded-[2px] border py-1 text-[11px] font-medium transition ${
                           active
@@ -1277,6 +1290,7 @@ export function PlaylistBuilder({
                         <button
                           key={turns}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setRecentExcludeTurns(turns)}
                           className={`rounded-[2px] border py-1 text-xs font-medium transition ${
                             active

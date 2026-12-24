@@ -200,6 +200,7 @@ export function AniListSeedImporter({
                   <button
                     key={tab.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => handleStatusChange(tab.value)}
                     className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium transition ${
                       active
