@@ -177,7 +177,7 @@ export function SetlistArcChart({
                   }}
                 >
                   <span
-                    className={`absolute left-1/2 flex aspect-[5/7] w-[min(46px,84%)] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-[2px] bg-hairline-strong text-xs font-bold text-ink ring-2 transition-[top,scale] duration-300 ease-out group-hover/point:z-10 group-hover/point:scale-110 group-focus-visible/point:scale-110 group-focus-visible/point:ring-ink ${
+                    className={`absolute left-1/2 flex aspect-[5/7] w-[min(46px,84%)] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-[2px] bg-tile text-xs font-bold text-ink ring-2 transition-[top,scale] duration-300 ease-out group-hover/point:z-10 group-hover/point:scale-110 group-focus-visible/point:scale-110 group-focus-visible/point:ring-ink ${
                       isActive || isSelected
                         ? "ring-ink"
                         : isPeak

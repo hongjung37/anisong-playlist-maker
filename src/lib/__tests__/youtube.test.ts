@@ -12,6 +12,13 @@ import {
 } from "@/lib/youtube";
 
 describe("youtube matching & filtering helpers", () => {
+  it("filters instrument tab videos but not words that contain tab", () => {
+    expect(
+      isLowQualityMatch("雑踏、僕らの街/Bass TAB/トゲナシトゲアリ/ガールズバンドクライOP")
+    ).toBe(true);
+    expect(isLowQualityMatch("Stable Staple - Official MV")).toBe(false);
+  });
+
   it("flags low-quality variants (karaoke, nightcore, covers, loops, shorts)", () => {
     expect(isLowQualityMatch("青春コンプレックス [Karaoke]")).toBe(true);
     expect(isLowQualityMatch("Seishun Complex Off Vocal")).toBe(true);

@@ -163,6 +163,8 @@ export function isLowQualityMatch(
 
   return (
     /\bmr\b/i.test(title) ||
+    // "Bass TAB", "guitar tabs" 같은 연주 악보 영상
+    /\btabs?\b|タブ譜|ベース譜|ギター譜|楽譜/i.test(title) ||
     /\b(piano|guitar|bass|drum|violin|sax|flute|acoustic)\s*covers?\b/i.test(title)
   );
 }

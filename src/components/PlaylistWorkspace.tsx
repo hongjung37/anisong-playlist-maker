@@ -754,20 +754,20 @@ function SetlistEditor({
                 }
               }}
               aria-label="플레이리스트 제목"
-              className="field-sizing-content block w-full resize-none rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-ink transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[32px]"
+              className="field-sizing-content block w-full resize-none overflow-hidden rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-ink transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[32px]"
             />
-            <input
-              type="text"
+            <textarea
+              rows={1}
               value={playlist.description}
               maxLength={2000}
               onChange={(e) =>
                 onUpdatePlaylist({
                   ...playlist,
-                  description: e.target.value,
+                  description: e.target.value.replace(/\n/g, " "),
                 })
               }
               aria-label="플레이리스트 설명"
-              className="mt-1 w-full rounded-[2px] border border-transparent bg-transparent py-0.5 text-xs text-muted transition hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
+              className="mt-1 field-sizing-content block w-full max-w-[80ch] resize-none overflow-hidden rounded-[2px] border border-transparent bg-transparent py-0.5 text-[13px] leading-relaxed text-muted transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
             />
             <p className="mt-3 max-w-[74ch] border-l-2 border-hairline-strong pl-3 text-xs leading-relaxed text-ink-soft">
               {playlist.curatorSummary}

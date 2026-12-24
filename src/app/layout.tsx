@@ -31,8 +31,9 @@ export const viewport: Viewport = {
 };
 
 // 한글과 일본어 한자를 각 언어의 자형으로 그리는 글꼴. 화면에 나온 글자 조각만 받는다.
+// npm 경로는 패키지가 커서 jsDelivr가 거절하므로 GitHub 경로를 쓴다.
 const FONT_STYLESHEET =
-  "https://cdn.jsdelivr.net/npm/pretendard-jp@1.3.9/dist/web/variable/pretendardvariable-jp-dynamic-subset.css";
+  "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/packages/pretendard-jp/dist/web/variable/pretendardvariable-jp-dynamic-subset.min.css";
 
 const THEME_INIT_SCRIPT = `
 (function() {
