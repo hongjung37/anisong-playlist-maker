@@ -232,11 +232,11 @@ export function TasteProfilePanel({
   );
 
   return (
-    <div className="py-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-          <AudioLines className="h-3.5 w-3.5 text-obi" />
-          내 YouTube 취향 DNA
+    <div className="pt-1 pb-2">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+          <AudioLines className="h-3.5 w-3.5 text-ink" />
+          YouTube 취향 분석
         </div>
 
         {tasteProfile && (
@@ -245,11 +245,7 @@ export function TasteProfilePanel({
               className="inline-flex cursor-pointer items-center gap-1.5 select-none"
               title="끄면 내 취향 DNA와 라이브러리 곡 목록을 프롬프트에 넣지 않고 새로운 결로 선곡합니다"
             >
-              <span
-                className={`text-[11px] font-medium ${
-                  useTasteDna ? "text-cobalt-ink" : "text-muted"
-                }`}
-              >
+              <span className="text-[11px] font-medium text-ink">
                 프롬프트 반영
               </span>
               <input
@@ -262,12 +258,14 @@ export function TasteProfilePanel({
               <span
                 aria-hidden="true"
                 className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                  useTasteDna ? "bg-cobalt" : "bg-hairline-strong"
+                  useTasteDna ? "bg-accent" : "bg-hairline-strong"
                 }`}
               >
                 <span
-                  className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
-                    useTasteDna ? "translate-x-3.5" : "translate-x-0.5"
+                  className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+                    useTasteDna
+                      ? "translate-x-3.5 bg-accent-contrast"
+                      : "translate-x-0.5 bg-sheet"
                   }`}
                 />
               </span>
@@ -276,7 +274,7 @@ export function TasteProfilePanel({
             <button
               type="button"
               onClick={handleResetProfile}
-              className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-obi-ink"
+              className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-neg"
               title="서버에 저장된 취향 DNA 초기화"
             >
               <Trash2 className="h-3 w-3" /> 초기화
@@ -286,14 +284,14 @@ export function TasteProfilePanel({
       </div>
 
       {!authStatus?.youtubeConnected ? (
-        <div className="rounded-md border border-hairline bg-sheet-muted p-3">
+        <div className="rounded-[2px] border border-hairline bg-sheet-muted p-3">
           <p className="text-[11px] leading-relaxed text-muted">
-            YouTube 계정을 연결하면 내 기존 플레이리스트와 좋아요한 음악을 분석해 서버에 취향 DNA를 저장하고, 아는 곡·새 곡 비중을 맞춰 셋리를 짤 수 있습니다.
+            YouTube 계정을 연결하면 내 기존 플레이리스트와 좋아요한 음악을 분석해 아는 곡·새 곡 비중을 맞춰 셋리를 짤 수 있습니다.
           </p>
           {authStatus?.youtubeConfigured && (
             <a
               href="/api/auth/youtube/login"
-              className="mt-2.5 inline-flex items-center gap-1.5 rounded border border-obi/35 bg-sheet px-2.5 py-1.5 text-xs font-semibold text-obi-ink transition hover:bg-obi-soft"
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-ink hover:bg-accent-soft"
             >
               <ListMusic className="h-3.5 w-3.5" />
               Google 로그인하고 플리 불러오기
@@ -374,10 +372,10 @@ export function TasteProfilePanel({
                         type="button"
                         disabled={!useTasteDna}
                         onClick={() => onChangeFamiliarity(step.level)}
-                        className={`flex flex-col items-center rounded border py-1.5 text-center transition ${
+                        className={`flex flex-col items-center rounded-[2px] border py-1.5 text-center transition ${
                           active
-                            ? "border-cobalt bg-cobalt-soft text-cobalt-ink"
-                            : "border-hairline bg-sheet text-muted hover:border-hairline-strong hover:text-ink"
+                            ? "border-accent bg-accent font-semibold text-accent-contrast"
+                            : "border-hairline bg-paper text-muted hover:border-ink hover:text-ink"
                         }`}
                       >
                         <span className="text-[11px] font-bold tabular-nums">
@@ -533,10 +531,10 @@ export function TasteProfilePanel({
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span
-                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
+                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] border ${
                             checked
-                              ? "border-cobalt bg-cobalt text-white"
-                              : "border-hairline-strong bg-sheet"
+                              ? "border-accent bg-accent text-accent-contrast"
+                              : "border-hairline-strong bg-paper"
                           }`}
                         >
                           {checked && <Check className="h-2.5 w-2.5" />}
@@ -560,7 +558,7 @@ export function TasteProfilePanel({
                 type="button"
                 disabled={selectedIds.length === 0 || analyzing}
                 onClick={() => handleAnalyze(false)}
-                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded bg-ink px-3 py-2 text-xs font-semibold text-sheet transition hover:opacity-90 disabled:opacity-50"
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-[2px] bg-accent px-3 py-2 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-45"
               >
                 {analyzing ? (
                   <>

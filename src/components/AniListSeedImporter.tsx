@@ -165,7 +165,7 @@ export function AniListSeedImporter({
 
       {isOpen && (
         <div
-          className={`${hideToggleButton ? "" : "mt-2 "}rounded-md border border-hairline-strong bg-sheet-muted p-3`}
+          className={`${hideToggleButton ? "" : "mt-2 "}rounded-[2px] border border-hairline bg-sheet-muted p-3`}
         >
           <div className="flex gap-1.5">
             <input
@@ -179,13 +179,13 @@ export function AniListSeedImporter({
                 }
               }}
               placeholder="AniList 사용자 이름 입력"
-              className="min-w-0 flex-1 rounded border border-hairline-strong bg-sheet px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
+              className="min-w-0 flex-1 rounded-[2px] border border-hairline-strong bg-paper px-2.5 py-1.5 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
             />
             <button
               type="button"
               disabled={loading || !username.trim()}
               onClick={() => void fetchUserList(username, statusFilter)}
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-ink px-2.5 py-1.5 text-xs font-semibold text-sheet transition hover:opacity-90 disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2.5 py-1.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-45"
             >
               {loading && <Loader2 className="h-3 w-3 animate-spin" />}
               불러오기
@@ -201,10 +201,10 @@ export function AniListSeedImporter({
                     key={tab.value}
                     type="button"
                     onClick={() => handleStatusChange(tab.value)}
-                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                    className={`rounded-[2px] border px-2 py-0.5 text-[10px] font-medium transition ${
                       active
-                        ? "border-cobalt bg-cobalt-soft text-cobalt-ink"
-                        : "border-hairline bg-sheet text-muted hover:text-ink"
+                        ? "border-accent bg-accent font-semibold text-accent-contrast"
+                        : "border-hairline bg-paper text-muted hover:text-ink"
                     }`}
                   >
                     {tab.label}

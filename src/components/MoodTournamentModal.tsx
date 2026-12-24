@@ -183,25 +183,25 @@ export function MoodTournamentModal({
       aria-modal="true"
       aria-label="8강 애니송 이상형 월드컵"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-hairline-strong bg-sheet shadow-2xl">
+      <div className="ed-fade-in max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[2px] border border-hairline bg-sheet shadow-[0_20px_50px_rgba(1,43,85,0.16)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.6)]">
         {/* Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-sheet-muted px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Trophy className="h-4 w-4 text-obi" />
-            <h2 className="font-display text-base font-bold text-ink">
+            <Trophy className="h-4 w-4 text-ink" />
+            <h2 className="text-sm font-bold tracking-[-0.01em] text-ink">
               오늘의 기분 · 8강 이상형 월드컵
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5">
             {canUseWatched && (
-              <div className="flex rounded-md border border-hairline bg-sheet p-0.5 text-[11px]">
+              <div className="flex rounded-[2px] border border-hairline p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => resetBracket("watched")}
-                  className={`rounded px-2 py-0.5 font-semibold transition ${
+                  className={`rounded-[1px] px-2 py-0.5 font-semibold transition ${
                     sourceMode === "watched"
-                      ? "bg-obi text-white"
+                      ? "bg-accent text-accent-contrast"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -210,9 +210,9 @@ export function MoodTournamentModal({
                 <button
                   type="button"
                   onClick={() => resetBracket("curated")}
-                  className={`rounded px-2 py-0.5 font-semibold transition ${
+                  className={`rounded-[1px] px-2 py-0.5 font-semibold transition ${
                     sourceMode === "curated"
-                      ? "bg-cobalt text-white"
+                      ? "bg-accent text-accent-contrast"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -224,7 +224,7 @@ export function MoodTournamentModal({
             <button
               type="button"
               onClick={() => resetBracket(sourceMode)}
-              className="inline-flex items-center gap-1 rounded border border-hairline bg-sheet px-2 py-1 text-[11px] font-medium text-ink-soft hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-[11px] font-medium text-muted hover:border-ink hover:text-ink"
               title="대진표 다시 섞기"
             >
               <Shuffle className="h-3 w-3" />
@@ -234,7 +234,7 @@ export function MoodTournamentModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded p-1 text-muted hover:bg-hairline hover:text-ink"
+              className="rounded-full p-1 text-muted hover:bg-accent-soft hover:text-ink"
               aria-label="닫기"
             >
               <X className="h-4 w-4" />
@@ -243,10 +243,10 @@ export function MoodTournamentModal({
         </div>
 
         {/* Progress Bar */}
-        <div className="border-b border-hairline bg-sheet px-5 py-2.5">
+        <div className="border-b border-hairline px-5 py-2.5">
           <div className="mb-1.5 flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-cobalt-ink">
-              {finalResult ? "토너먼트 우승 결정!" : roundLabel}
+            <span className="font-semibold text-ink">
+              {finalResult ? "토너먼트 우승 결정" : roundLabel}
             </span>
             <span className="tabular-nums text-muted">
               {finalResult
@@ -254,9 +254,9 @@ export function MoodTournamentModal({
                 : `${currentStep} / 7 매치 · 키보드 ← / → 선택 가능`}
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-sheet-muted">
+          <div className="h-[2px] w-full overflow-hidden bg-hairline">
             <div
-              className="h-full rounded-full bg-obi transition-all duration-300"
+              className="h-full bg-accent transition-all duration-300"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -276,7 +276,7 @@ export function MoodTournamentModal({
                     key={contender.id}
                     type="button"
                     onClick={() => handlePick(idx as 0 | 1)}
-                    className="group flex flex-col justify-between rounded-lg border border-hairline-strong bg-sheet-muted p-4 text-left transition hover:border-cobalt hover:bg-cobalt-soft/45 focus-visible:outline-2 focus-visible:outline-cobalt"
+                    className="group flex flex-col justify-between rounded-[2px] border border-hairline bg-sheet-muted p-4 text-left transition hover:border-ink hover:bg-accent-soft"
                   >
                     <div>
                       <div className="mb-2 flex items-center justify-between gap-2">
@@ -324,18 +324,18 @@ export function MoodTournamentModal({
           ) : finalResult && builtWinner ? (
             <div className="space-y-4">
               {/* Podium */}
-              <div className="rounded-lg border border-obi/35 bg-obi-soft/40 p-4 text-center">
-                <div className="text-xs font-bold text-obi-ink">
-                  🏆 오늘의 우승
+              <div className="rounded-[2px] border border-accent-border bg-accent-soft p-4 text-center">
+                <div className="text-[11px] font-semibold tracking-[0.04em] text-muted">
+                  우승
                 </div>
-                <h3 className="font-display mt-1 text-2xl font-bold text-ink">
+                <h3 className="mt-1 text-2xl font-bold tracking-[-0.02em] text-ink">
                   {finalResult.champion.title}
                 </h3>
-                <p className="mt-1 text-xs text-ink-soft">
+                <p className="mt-1 text-xs text-muted">
                   {finalResult.champion.subtitle} · {finalResult.champion.badge}
                 </p>
 
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-obi/20 pt-2.5 text-[11px] text-ink-soft">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-hairline pt-2.5 text-[11px] text-ink-soft">
                   <span>
                     🥈 준우승: <strong>{finalResult.runnerUp.title}</strong>
                   </span>
@@ -351,7 +351,7 @@ export function MoodTournamentModal({
               </div>
 
               {/* Inferred Conditions */}
-              <div className="rounded-lg border border-hairline bg-sheet-muted p-3.5 text-xs">
+              <div className="rounded-[2px] border border-hairline bg-sheet-muted p-3.5 text-xs">
                 <div className="mb-2 font-semibold text-ink">
                   자동 조합된 선곡 조건
                 </div>
@@ -414,7 +414,7 @@ export function MoodTournamentModal({
                     );
                     onClose();
                   }}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-obi px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[2px] bg-accent px-4 py-2.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85"
                 >
                   <Sparkles className="h-3.5 w-3.5" />이 결과로 바로 셋리 만들기 ({trackCount}곡)
                 </button>
@@ -430,7 +430,7 @@ export function MoodTournamentModal({
                     });
                     onClose();
                   }}
-                  className="inline-flex items-center justify-center rounded-md border border-hairline-strong bg-sheet px-3.5 py-2.5 text-xs font-semibold text-ink transition hover:bg-sheet-muted"
+                  className="inline-flex items-center justify-center rounded-[2px] border border-hairline-strong bg-paper px-3.5 py-2.5 text-xs font-semibold text-ink transition hover:border-ink hover:bg-accent-soft"
                 >
                   선곡 조건에만 채우기
                 </button>
@@ -438,7 +438,7 @@ export function MoodTournamentModal({
                 <button
                   type="button"
                   onClick={() => resetBracket(sourceMode)}
-                  className="inline-flex items-center justify-center gap-1 rounded-md border border-hairline bg-sheet-muted px-3 py-2.5 text-xs font-medium text-ink-soft hover:text-ink"
+                  className="inline-flex items-center justify-center gap-1 rounded-[2px] border border-hairline px-3 py-2.5 text-xs font-medium text-muted hover:border-ink hover:text-ink"
                 >
                   <Shuffle className="h-3.5 w-3.5" />
                   다시 하기

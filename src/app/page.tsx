@@ -1,21 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Plus, X } from "lucide-react";
+import { ArchiveView } from "@/components/ArchiveView";
 import {
-  Disc3,
-  KeyRound,
-  LogOut,
-  CheckCircle2,
-  AlertCircle,
-  Sun,
-  Moon,
-  History,
-  X,
-} from "lucide-react";
-import { PlaylistBuilder } from "@/components/PlaylistBuilder";
+  PlaylistBuilder,
+  type PlaylistBuilderHandle,
+} from "@/components/PlaylistBuilder";
+import {
+  PlaylistPlayer,
+  type PlaylistPlayerHandle,
+} from "@/components/PlaylistPlayer";
 import { PlaylistWorkspace } from "@/components/PlaylistWorkspace";
 import { SetupModal } from "@/components/SetupModal";
-import { YouTubeQuotaBadge } from "@/components/YouTubeQuotaBadge";
+import { ToolsMenu } from "@/components/ToolsMenu";
+import { UndoToast, type ToastState } from "@/components/UndoToast";
 import type {
   AuthStatus,
   CustomPreset,
@@ -23,6 +22,7 @@ import type {
   GenerationProgressState,
   PlaylistGenerateRequest,
   PlaylistHistoryEntry,
+  PlaylistTrack,
   StoredUserData,
   TasteProfile,
   WatchedAnimeItem,
@@ -31,6 +31,17 @@ import type {
 
 const LEGACY_TASTE_KEY = "anitune_taste_profile_v1";
 const LEGACY_PLAYLIST_KEY = "anitune_last_playlist_v1";
+
+type ActiveView = "setlist" | "archive";
+
+const SHORTCUT_ITEMS = [
+  { key: "/", desc: "트랙 · 보관함 · 시드 검색 포커스" },
+  { key: "Space", desc: "재생 / 일시정지 (플레이어 활성 시)" },
+  { key: "Shift + ← / →", desc: "이전 / 다음 트랙 이동" },
+  { key: "N", desc: "선곡 조건 드로어 열기 / 닫기" },
+  { key: "?", desc: "단축키 안내 열기 / 닫기" },
+  { key: "Esc", desc: "열린 드로어 · 메뉴 · 모달 닫기" },
+];
 
 export default function HomePage() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
@@ -45,6 +56,8 @@ export default function HomePage() {
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>([]);
   const [watchedAnime, setWatchedAnime] = useState<WatchedAnimeItem[]>([]);
   const [anilistUsername, setAnilistUsername] = useState<string | null>(null);
+  const [hasOtherAccountData, setHasOtherAccountData] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [generationProgress, setGenerationProgress] =
     useState<GenerationProgressState | null>(null);
@@ -53,9 +66,35 @@ export default function HomePage() {
     type: "ok" | "err";
     text: string;
   } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const [activeView, setActiveView] = useState<ActiveView>("setlist");
+  const [builderDrawerOpen, setBuilderDrawerOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
+  // Persistent playback queue kept in HomePage so Archive browsing never stops audio
+  const [queueTracks, setQueueTracks] = useState<PlaylistTrack[]>([]);
+  const [playingPlaylistTitle, setPlayingPlaylistTitle] = useState<
+    string | null
+  >(null);
+  const [playingPlaylistSnapshot, setPlayingPlaylistSnapshot] =
+    useState<GeneratedPlaylist | null>(null);
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [repeatAll, setRepeatAll] = useState(false);
+  const [queueMatchesViewed, setQueueMatchesViewed] = useState(false);
 
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const builderRef = useRef<PlaylistBuilderHandle | null>(null);
+  const playerRef = useRef<PlaylistPlayerHandle | null>(null);
+  const toastSeqRef = useRef(0);
+
+  const showToast = useCallback((next: Omit<ToastState, "id">) => {
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, ...next });
+  }, []);
 
   const fetchAuthAndUserState = useCallback(async () => {
     try {
@@ -68,9 +107,7 @@ export default function HomePage() {
       if (authRes.ok) {
         const authData = (await authRes.json()) as AuthStatus;
         setAuthStatus(authData);
-        if (authData.youtubeQuota) {
-          setYoutubeQuota(authData.youtubeQuota);
-        }
+        if (authData.youtubeQuota) setYoutubeQuota(authData.youtubeQuota);
       }
 
       if (watchedRes.ok) {
@@ -85,7 +122,6 @@ export default function HomePage() {
       if (stateRes.ok) {
         let userData = (await stateRes.json()) as StoredUserData;
 
-        // One-time migration from legacy browser storage if server store is empty
         if (!userData.tasteProfile) {
           try {
             const legacyRaw = window.localStorage.getItem(LEGACY_TASTE_KEY);
@@ -104,14 +140,14 @@ export default function HomePage() {
               window.localStorage.removeItem(LEGACY_TASTE_KEY);
             }
           } catch {
-            // Ignore migration errors
+            // Ignore
           }
         }
 
         try {
           window.sessionStorage.removeItem(LEGACY_PLAYLIST_KEY);
         } catch {
-          // Ignore cleanup errors
+          // Ignore
         }
 
         setTasteProfile(userData.tasteProfile);
@@ -119,6 +155,7 @@ export default function HomePage() {
         setPlaylistHistory(userData.playlistHistory ?? []);
         setCustomPresets(userData.customPresets ?? []);
         setAnilistUsername(userData.anilistUsername ?? null);
+        setHasOtherAccountData(Boolean(userData.hasOtherAccountData));
       }
     } catch {
       // Ignore transient network errors
@@ -155,9 +192,7 @@ export default function HomePage() {
         window.history.replaceState({}, "", "/");
       }
 
-      if (active) {
-        await fetchAuthAndUserState();
-      }
+      if (active) await fetchAuthAndUserState();
     }
 
     void hydrateClientState();
@@ -166,11 +201,10 @@ export default function HomePage() {
       try {
         const res = await fetch("/api/youtube/quota", { cache: "no-store" });
         if (res.ok && active) {
-          const data = (await res.json()) as YouTubeQuotaStatus;
-          setYoutubeQuota(data);
+          setYoutubeQuota((await res.json()) as YouTubeQuotaStatus);
         }
       } catch {
-        // Ignore transient errors
+        // Ignore
       }
     };
     window.addEventListener("anitune:quota-updated", refreshQuota);
@@ -182,18 +216,97 @@ export default function HomePage() {
     };
   }, [fetchAuthAndUserState]);
 
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (setupOpen) {
+          setSetupOpen(false);
+          return;
+        }
+        if (builderDrawerOpen) {
+          setBuilderDrawerOpen(false);
+          return;
+        }
+        return;
+      }
+
+      if (isInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (e.key === "n" || e.key === "N") {
+        if (playlist || loading) {
+          e.preventDefault();
+          setActiveView("setlist");
+          setBuilderDrawerOpen((prev) => !prev);
+        }
+      } else if (e.key === "/") {
+        const seedSearch = document.getElementById(
+          "seed-search-input"
+        ) as HTMLInputElement | null;
+        const trackSearch = document.getElementById(
+          "track-search-input"
+        ) as HTMLInputElement | null;
+        const archiveSearch = document.getElementById(
+          "archive-search-input"
+        ) as HTMLInputElement | null;
+        if (builderDrawerOpen && seedSearch) {
+          e.preventDefault();
+          seedSearch.focus();
+        } else if (activeView === "archive" && archiveSearch) {
+          e.preventDefault();
+          archiveSearch.focus();
+        } else if (activeView === "setlist" && trackSearch) {
+          e.preventDefault();
+          trackSearch.focus();
+        } else if (seedSearch) {
+          e.preventDefault();
+          seedSearch.focus();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeView,
+    builderDrawerOpen,
+    loading,
+    playlist,
+    setupOpen,
+    shortcutsOpen,
+  ]);
+
   const toggleTheme = () => {
-    const root = document.documentElement;
-    const isDark = root.classList.toggle("dark");
+    const isDark = document.documentElement.classList.toggle("dark");
     try {
       localStorage.setItem("anitune_theme", isDark ? "dark" : "light");
     } catch {
-      // Ignore storage errors
+      // Ignore
     }
   };
 
-  const updatePlaylist = (next: GeneratedPlaylist | null) => {
-    setPlaylist(next);
+  const syncPlaylistToServer = (next: GeneratedPlaylist | null) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(async () => {
       try {
@@ -203,9 +316,90 @@ export default function HomePage() {
           body: JSON.stringify({ lastPlaylist: next }),
         });
       } catch {
-        // Ignore background sync errors
+        // Ignore
       }
     }, 350);
+  };
+
+  const updatePlaylist = (next: GeneratedPlaylist | null) => {
+    setPlaylist(next);
+    if (next && queueMatchesViewed) {
+      setQueueTracks(next.tracks);
+      setPlayingPlaylistTitle(next.title);
+      setPlayingPlaylistSnapshot(next);
+    }
+    syncPlaylistToServer(next);
+  };
+
+  const openHistoryPlaylist = (next: GeneratedPlaylist) => {
+    setQueueMatchesViewed(
+      Boolean(playingPlaylistSnapshot) &&
+        next.title === playingPlaylistSnapshot?.title &&
+        next.tracks[0]?.id === playingPlaylistSnapshot?.tracks[0]?.id
+    );
+    setPlaylist(next);
+    setActiveView("setlist");
+    syncPlaylistToServer(next);
+  };
+
+  const handleReturnToPlayingSetlist = () => {
+    if (playingPlaylistSnapshot && !queueMatchesViewed) {
+      setPlaylist(playingPlaylistSnapshot);
+      setQueueMatchesViewed(true);
+      syncPlaylistToServer(playingPlaylistSnapshot);
+    }
+    setActiveView("setlist");
+  };
+
+  const handleSelectTrackFromWorkspace = (trackId: string) => {
+    if (playlist) {
+      setQueueTracks(playlist.tracks);
+      setPlayingPlaylistTitle(playlist.title);
+      setPlayingPlaylistSnapshot(playlist);
+      setQueueMatchesViewed(true);
+    }
+    setActiveTrackId(trackId);
+  };
+
+  const handleReplaceActiveTrack = (
+    nextTrackId: string | null,
+    stopPlaying = false
+  ) => {
+    setActiveTrackId(nextTrackId);
+    if (stopPlaying) setIsPlaying(false);
+  };
+
+  const handleTrackResolved = (
+    trackId: string,
+    patch: Pick<
+      PlaylistTrack,
+      "youtubeVideoId" | "youtubeCandidateIds" | "youtubeUrl" | "youtubeMusicUrl"
+    >
+  ) => {
+    const patchTrack = (t: PlaylistTrack): PlaylistTrack => {
+      if (t.id !== trackId) return t;
+      const fallbackCover =
+        !t.coverImage &&
+        patch.youtubeVideoId &&
+        t.scene &&
+        t.scene !== "anime"
+          ? `https://i.ytimg.com/vi/${patch.youtubeVideoId}/hqdefault.jpg`
+          : t.coverImage;
+      return { ...t, ...patch, coverImage: fallbackCover };
+    };
+
+    setQueueTracks((prev) => prev.map(patchTrack));
+    setPlayingPlaylistSnapshot((prev) =>
+      prev && prev.tracks.some((t) => t.id === trackId)
+        ? { ...prev, tracks: prev.tracks.map(patchTrack) }
+        : prev
+    );
+    setPlaylist((prev) => {
+      if (!prev || !prev.tracks.some((t) => t.id === trackId)) return prev;
+      const updated = { ...prev, tracks: prev.tracks.map(patchTrack) };
+      syncPlaylistToServer(updated);
+      return updated;
+    });
   };
 
   const handleUpdateCustomPresets = async (next: CustomPreset[]) => {
@@ -217,23 +411,72 @@ export default function HomePage() {
         body: JSON.stringify({ customPresets: next }),
       });
     } catch {
-      // Ignore background sync errors
+      // Ignore
+    }
+  };
+
+  const handleTogglePinEntry = async (entryId: string) => {
+    setPlaylistHistory((prev) =>
+      prev.map((e) => (e.id === entryId ? { ...e, pinned: !e.pinned } : e))
+    );
+    try {
+      const res = await fetch("/api/user/state", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "togglePin", id: entryId }),
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as StoredUserData;
+        setPlaylistHistory(updated.playlistHistory ?? []);
+      }
+    } catch {
+      // Ignore
     }
   };
 
   const handleDeleteHistoryEntry = async (entryId: string) => {
+    const idx = playlistHistory.findIndex((entry) => entry.id === entryId);
+    const removed = playlistHistory[idx];
+    if (!removed) return;
+
     setPlaylistHistory((prev) => prev.filter((entry) => entry.id !== entryId));
     try {
       await fetch(
         `/api/user/state?target=historyEntry&id=${encodeURIComponent(entryId)}`,
         { method: "DELETE" }
       );
+      showToast({
+        message: `「${removed.title}」 보관함에서 삭제됨`,
+        onUndo: () => {
+          void (async () => {
+            try {
+              const res = await fetch("/api/user/state", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "restoreHistoryEntry",
+                  entry: removed,
+                  index: idx,
+                }),
+              });
+              if (res.ok) {
+                const updated = (await res.json()) as StoredUserData;
+                setPlaylistHistory(updated.playlistHistory ?? []);
+              }
+            } catch {
+              // Ignore
+            }
+          })();
+        },
+      });
     } catch {
-      // Ignore background sync errors
+      // Ignore
     }
   };
 
   const handleGenerate = async (request: PlaylistGenerateRequest) => {
+    setBuilderDrawerOpen(false);
+    setActiveView("setlist");
     setLoading(true);
     setGenerationProgress({
       stage: "preparing",
@@ -264,10 +507,9 @@ export default function HomePage() {
           data as GeneratedPlaylist & {
             playlistHistory?: PlaylistHistoryEntry[];
           };
+        setQueueMatchesViewed(false);
         setPlaylist(generated);
-        if (Array.isArray(updatedHistory)) {
-          setPlaylistHistory(updatedHistory);
-        }
+        if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
         return;
       }
 
@@ -321,10 +563,9 @@ export default function HomePage() {
       }
 
       const { playlistHistory: updatedHistory, ...generated } = finalPayload;
+      setQueueMatchesViewed(false);
       setPlaylist(generated);
-      if (Array.isArray(updatedHistory)) {
-        setPlaylistHistory(updatedHistory);
-      }
+      if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "요청 처리 중 오류가 발생했습니다."
@@ -341,127 +582,183 @@ export default function HomePage() {
     await fetchAuthAndUserState();
   };
 
+  const hasPlaylistOrLoading = Boolean(playlist || loading);
+  const showInlineBuilder = activeView === "setlist" && !hasPlaylistOrLoading;
+  const knownTrackCount = playlist
+    ? playlist.tracks.filter((t) => t.inUserLibrary).length
+    : 0;
+  const canResolveYouTube = Boolean(
+    authStatus?.youtubeConnected || authStatus?.youtubeApiKeyConfigured
+  );
+  const effectiveActiveTrackId =
+    activeTrackId && queueTracks.some((t) => t.id === activeTrackId)
+      ? activeTrackId
+      : null;
+
   return (
-    <div className="min-h-screen">
-      {/* Studio Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-hairline bg-sheet/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded bg-ink text-sheet">
-              <Disc3 className="h-4 w-4" />
-            </div>
-            <div className="flex items-baseline gap-2.5">
-              <h1 className="font-display text-lg font-bold tracking-tight text-ink">
+    <div className="min-h-screen bg-paper text-ink-soft">
+      {/* Minimal 3-Column Editorial Header */}
+      <header
+        className={`sticky top-0 z-40 h-16 bg-paper/92 backdrop-blur-md transition-shadow ${
+          scrolled
+            ? "shadow-[0_1px_0_var(--hairline),0_4px_18px_rgba(1,43,85,0.05)] dark:shadow-[0_1px_0_var(--hairline),0_6px_24px_rgba(0,0,0,0.35)]"
+            : "border-b border-hairline/70"
+        }`}
+      >
+        <div className="mx-auto grid h-full max-w-[1440px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 sm:px-7">
+          <nav className="flex min-w-0 items-center gap-5" aria-label="주요 보기">
+            <button
+              type="button"
+              onClick={() => setActiveView("setlist")}
+              className={`relative whitespace-nowrap py-1.5 text-[13px] tracking-[-0.01em] transition ${
+                activeView === "setlist"
+                  ? "font-bold text-ink"
+                  : "font-normal text-muted hover:text-ink"
+              }`}
+            >
+              셋리
+              <span
+                className={`absolute bottom-0 left-0 right-0 h-[1.5px] bg-ink transition-transform duration-200 ${
+                  activeView === "setlist" ? "scale-x-100" : "scale-x-0"
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView("archive")}
+              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap py-1.5 text-[13px] tracking-[-0.01em] transition ${
+                activeView === "archive"
+                  ? "font-bold text-ink"
+                  : "font-normal text-muted hover:text-ink"
+              }`}
+            >
+              <span>보관함</span>
+              {playlistHistory.length > 0 && (
+                <span className="text-[11px] font-normal tabular-nums text-subtle">
+                  {playlistHistory.length}
+                </span>
+              )}
+              <span
+                className={`absolute bottom-0 left-0 right-0 h-[1.5px] bg-ink transition-transform duration-200 ${
+                  activeView === "archive" ? "scale-x-100" : "scale-x-0"
+                }`}
+              />
+            </button>
+          </nav>
+
+          <div className="flex flex-col items-center justify-center text-center">
+            <button
+              type="button"
+              onClick={() => setActiveView("setlist")}
+              className="inline-flex items-baseline gap-2 leading-tight"
+            >
+              <span className="text-[18px] font-extrabold tracking-[-0.03em] text-ink">
                 AniTune
-              </h1>
-              <span className="hidden text-xs text-muted sm:inline">
-                애니송 셋리 큐레이션 스튜디오
               </span>
+              <span className="hidden text-[11px] font-medium tracking-[0.06em] text-subtle sm:inline">
+                Archive
+              </span>
+            </button>
+            <div className="hidden items-center gap-3 text-[11px] text-muted sm:flex">
+              {playlist ? (
+                <>
+                  <span>
+                    트랙{" "}
+                    <strong className="font-semibold tabular-nums text-ink">
+                      {playlist.tracks.length}
+                    </strong>
+                    곡
+                  </span>
+                  {knownTrackCount > 0 && (
+                    <span>
+                      아는 곡{" "}
+                      <strong className="font-semibold tabular-nums text-ink">
+                        {knownTrackCount}
+                      </strong>
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span>애니송 셋리 큐레이션</span>
+              )}
+              {authStatus?.youtubeConnected && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-pos" />
+                  <span>YT</span>
+                </span>
+              )}
+              {authStatus?.spotifyConnected && (
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-pos" />
+                  <span>SP</span>
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* YouTube Quota Indicator */}
-            <YouTubeQuotaBadge
-              quota={youtubeQuota}
-              onUpdateQuota={setYoutubeQuota}
-            />
-
-            {/* YouTube Account */}
-            {authStatus?.youtubeConnected ? (
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-sheet-muted px-2.5 py-1 text-xs font-medium text-ink">
-                <span className="h-2 w-2 rounded-full bg-obi" />
-                <span>{authStatus.youtubeChannelName}</span>
-                <button
-                  type="button"
-                  onClick={() => handleLogout("youtube")}
-                  className="ml-0.5 rounded p-0.5 text-muted hover:bg-hairline hover:text-ink"
-                  title="YouTube 연결 해제"
-                >
-                  <LogOut className="h-3 w-3" />
-                </button>
-              </div>
-            ) : authStatus?.youtubeConfigured ? (
-              <a
-                href="/api/auth/youtube/login"
-                className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-sheet px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:border-obi/50 hover:text-obi-ink"
-              >
-                <span className="h-2 w-2 rounded-full bg-obi" />
-                YouTube 연결
-              </a>
-            ) : null}
-
-            {/* Spotify Account */}
-            {authStatus?.spotifyConnected ? (
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-sheet-muted px-2.5 py-1 text-xs font-medium text-ink">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span>{authStatus.spotifyDisplayName}</span>
-                <button
-                  type="button"
-                  onClick={() => handleLogout("spotify")}
-                  className="ml-0.5 rounded p-0.5 text-muted hover:bg-hairline hover:text-ink"
-                  title="Spotify 연결 해제"
-                >
-                  <LogOut className="h-3 w-3" />
-                </button>
-              </div>
-            ) : authStatus?.spotifyConfigured ? (
-              <a
-                href="/api/auth/spotify/login"
-                className="inline-flex items-center gap-1.5 rounded-md border border-hairline bg-sheet px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
-              >
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                Spotify 연결
-              </a>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => setSetupOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-hairline-strong bg-sheet px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sheet-muted"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-cobalt" />
-              연동 설정
-            </button>
-
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex items-center gap-1.5 rounded-md border border-hairline-strong bg-sheet px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sheet-muted focus-visible:outline-2 focus-visible:outline-cobalt"
-              title="다크 / 라이트 모드 전환"
-              aria-label="다크 / 라이트 모드 전환"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-sm text-muted transition hover:bg-accent-soft hover:text-ink"
+              title="다크룸 / 라이트 모드 전환"
+              aria-label="다크룸 / 라이트 모드 전환"
             >
-              <Moon className="h-3.5 w-3.5 dark:hidden" />
-              <Sun className="hidden h-3.5 w-3.5 text-amber-400 dark:inline" />
-              <span className="dark:hidden">다크</span>
-              <span className="hidden dark:inline">라이트</span>
+              ◐
             </button>
+
+            <ToolsMenu
+              authStatus={authStatus}
+              youtubeQuota={youtubeQuota}
+              onUpdateQuota={setYoutubeQuota}
+              onLogout={(provider) => void handleLogout(provider)}
+              onOpenSetup={() => setSetupOpen(true)}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+            />
+
+            {hasPlaylistOrLoading && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView("setlist");
+                  setBuilderDrawerOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>새 셋리</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Main Two-Column Workbench */}
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+      {/* Main Content */}
+      <main
+        className={`mx-auto max-w-[1280px] px-5 py-6 sm:px-7 sm:py-8 ${
+          effectiveActiveTrackId ? "pb-28" : ""
+        }`}
+      >
         {banner && (
           <div
-            className={`mb-5 flex items-center justify-between gap-3 rounded-md border px-4 py-2.5 text-xs ${
+            className={`mb-6 flex items-center justify-between gap-3 rounded-[2px] border px-4 py-2.5 text-xs ${
               banner.type === "ok"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
-                : "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200"
+                ? "border-pos/25 bg-pos-soft text-pos"
+                : "border-neg/25 bg-neg-soft text-neg"
             }`}
           >
             <div className="flex items-center gap-2">
               {banner.type === "ok" ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
               ) : (
-                <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400" />
+                <AlertCircle className="h-4 w-4 shrink-0" />
               )}
               <span>{banner.text}</span>
             </div>
             <button
               type="button"
               onClick={() => setBanner(null)}
-              className="font-medium text-muted hover:text-ink"
+              className="text-xs font-medium opacity-75 hover:opacity-100"
             >
               닫기
             </button>
@@ -469,15 +766,118 @@ export default function HomePage() {
         )}
 
         {error && (
-          <div className="mb-5 flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-800 dark:text-red-200">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-            <span>{error}</span>
+          <div className="mb-6 flex items-center justify-between gap-2 rounded-[2px] border border-neg/25 bg-neg-soft px-4 py-2.5 text-xs text-neg">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="opacity-75 hover:opacity-100"
+              aria-label="오류 닫기"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-5 xl:col-span-4">
+        {/* Persistent Sequential Web Player */}
+        {effectiveActiveTrackId && (
+          <PlaylistPlayer
+            ref={playerRef}
+            tracks={queueTracks}
+            activeTrackId={effectiveActiveTrackId}
+            isPlaying={isPlaying}
+            repeatAll={repeatAll}
+            canResolveYouTube={canResolveYouTube}
+            forceDocked={
+              activeView !== "setlist" || !queueMatchesViewed
+            }
+            playingPlaylistTitle={
+              activeView !== "setlist" || !queueMatchesViewed
+                ? playingPlaylistTitle
+                : null
+            }
+            onBackToSetlist={handleReturnToPlayingSetlist}
+            onSelectTrack={(trackId) => setActiveTrackId(trackId)}
+            onPlayingChange={setIsPlaying}
+            onToggleRepeatAll={() => setRepeatAll((prev) => !prev)}
+            onClosePlayer={() => {
+              setActiveTrackId(null);
+              setIsPlaying(false);
+            }}
+            onTrackResolved={handleTrackResolved}
+            onVideoConfirmed={(title) =>
+              showToast({
+                tone: "ok",
+                message: `「${title}」 연결 영상을 확정하고 캐시에 저장했습니다.`,
+              })
+            }
+            onOpenSetup={() => setSetupOpen(true)}
+          />
+        )}
+
+        {/* Setlist View */}
+        {activeView === "setlist" && hasPlaylistOrLoading && (
+          <PlaylistWorkspace
+            playlist={playlist}
+            loading={loading}
+            generationProgress={generationProgress}
+            authStatus={authStatus}
+            activeTrackId={effectiveActiveTrackId}
+            isPlaying={isPlaying}
+            onSelectTrack={handleSelectTrackFromWorkspace}
+            onTogglePlayPause={() => playerRef.current?.togglePlayPause()}
+            onReplaceActiveTrack={handleReplaceActiveTrack}
+            onUpdatePlaylist={updatePlaylist}
+            onNotify={showToast}
+            onGenerateSpinoff={(req) => void handleGenerate(req)}
+            onOpenSetup={() => setSetupOpen(true)}
+            onOpenBuilder={() => setBuilderDrawerOpen(true)}
+          />
+        )}
+
+        {/* First-time centered intro */}
+        {showInlineBuilder && (
+          <div className="mx-auto max-w-2xl">
+            <div className="mb-6 border-b border-hairline pb-5">
+              <h1 className="text-2xl font-bold tracking-[-0.03em] text-ink sm:text-[26px]">
+                작품의 흐름이 이어지는 애니송 셋리
+              </h1>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">
+                좋아하는 작품과 분위기를 고르면 OP·ED·삽입곡의 결을 맞춘 셋리를 만들고 YouTube Music·Spotify에 바로 저장합니다.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Persistent Builder */}
+        <div
+          className={
+            showInlineBuilder
+              ? "mx-auto max-w-2xl"
+              : builderDrawerOpen
+                ? "fixed inset-0 z-50 flex justify-end bg-[#0e2032]/40 backdrop-blur-[1px] dark:bg-black/65"
+                : "hidden"
+          }
+          onClick={
+            !showInlineBuilder && builderDrawerOpen
+              ? (e) => {
+                  if (e.target === e.currentTarget) setBuilderDrawerOpen(false);
+                }
+              : undefined
+          }
+        >
+          <div
+            className={
+              showInlineBuilder
+                ? "w-full"
+                : "ed-fade-in relative h-full w-full max-w-[520px] overflow-y-auto border-l border-hairline bg-paper shadow-[0_0_48px_rgba(1,43,85,0.16)] dark:shadow-[0_0_48px_rgba(0,0,0,0.6)]"
+            }
+          >
             <PlaylistBuilder
+              ref={builderRef}
               loading={loading}
               authStatus={authStatus}
               tasteProfile={tasteProfile}
@@ -485,78 +885,45 @@ export default function HomePage() {
               customPresets={customPresets}
               watchedAnime={watchedAnime}
               initialAnilistUsername={anilistUsername}
+              isDrawer={!showInlineBuilder}
+              onCloseDrawer={() => setBuilderDrawerOpen(false)}
               onChangeTasteProfile={setTasteProfile}
               onChangeCustomPresets={handleUpdateCustomPresets}
               onChangeWatchedAnime={setWatchedAnime}
               onGenerate={handleGenerate}
             />
           </div>
-
-          <div className="space-y-4 lg:col-span-7 xl:col-span-8">
-            {playlistHistory.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-sheet px-4 py-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                  <History className="h-3.5 w-3.5 text-cobalt" />
-                  최근 생성 셋리
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {playlistHistory.slice(0, 6).map((entry) => {
-                    const active = playlist?.title === entry.title;
-                    return (
-                      <div
-                        key={entry.id}
-                        className={`inline-flex items-center overflow-hidden rounded border text-[11px] transition ${
-                          active
-                            ? "border-cobalt bg-cobalt-soft text-cobalt-ink"
-                            : "border-hairline bg-sheet-muted text-ink-soft hover:border-hairline-strong hover:text-ink"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => updatePlaylist(entry.playlist)}
-                          className="inline-flex items-center gap-1.5 px-2 py-1 font-medium"
-                          title={`${entry.title} (${entry.trackCount}곡 · ${new Date(entry.createdAt).toLocaleDateString("ko-KR")})`}
-                        >
-                          <span className="max-w-[140px] truncate">
-                            {entry.title}
-                          </span>
-                          <span
-                            className={`rounded px-1 py-0.5 text-[9px] font-semibold tabular-nums ${
-                              active
-                                ? "bg-cobalt/15 text-cobalt-ink"
-                                : "bg-sheet text-muted"
-                            }`}
-                          >
-                            {entry.trackCount}곡
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteHistoryEntry(entry.id)}
-                          className="border-l border-hairline/70 px-1.5 py-1 text-muted hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
-                          aria-label={`${entry.title} 이력 삭제`}
-                          title="이력 삭제"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <PlaylistWorkspace
-              playlist={playlist}
-              loading={loading}
-              generationProgress={generationProgress}
-              authStatus={authStatus}
-              onUpdatePlaylist={updatePlaylist}
-              onGenerateSpinoff={(req) => void handleGenerate(req)}
-              onOpenSetup={() => setSetupOpen(true)}
-            />
-          </div>
         </div>
+
+        {/* Archive View */}
+        {activeView === "archive" && (
+          <ArchiveView
+            playlist={playlist}
+            playlistHistory={playlistHistory}
+            customPresets={customPresets}
+            authStatus={authStatus}
+            hasOtherAccountData={hasOtherAccountData}
+            hasPlaylistOrLoading={hasPlaylistOrLoading}
+            onOpenHistoryPlaylist={openHistoryPlaylist}
+            onTogglePinEntry={(id) => void handleTogglePinEntry(id)}
+            onDeleteHistoryEntry={(id) => void handleDeleteHistoryEntry(id)}
+            onRegenerateFromRequest={(req) => void handleGenerate(req)}
+            onApplyPreset={(preset) => {
+              builderRef.current?.applyPreset(preset.data);
+              setActiveView("setlist");
+              if (hasPlaylistOrLoading) setBuilderDrawerOpen(true);
+            }}
+            onDeletePreset={(id) =>
+              void handleUpdateCustomPresets(
+                customPresets.filter((p) => p.id !== id)
+              )
+            }
+            onGoCreate={() => {
+              setActiveView("setlist");
+              if (hasPlaylistOrLoading) setBuilderDrawerOpen(true);
+            }}
+          />
+        )}
       </main>
 
       <SetupModal
@@ -564,6 +931,49 @@ export default function HomePage() {
         onClose={() => setSetupOpen(false)}
         authStatus={authStatus}
       />
+
+      <UndoToast
+        toast={toast}
+        hasDockedPlayer={Boolean(effectiveActiveTrackId)}
+        onDismiss={() => setToast(null)}
+      />
+
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e2032]/45 p-4 backdrop-blur-[2px] dark:bg-black/70"
+          role="dialog"
+          aria-modal="true"
+          aria-label="단축키 안내"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          }}
+        >
+          <div className="ed-fade-in relative w-full max-w-sm rounded-[2px] border border-hairline bg-sheet p-6 shadow-[0_20px_50px_rgba(1,43,85,0.14)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.6)]">
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(false)}
+              className="absolute right-4 top-4 rounded-full p-1 text-muted hover:bg-accent-soft hover:text-ink"
+              aria-label="닫기"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <h2 className="mb-4 text-sm font-bold text-ink">키보드 단축키</h2>
+            <ul className="divide-y divide-hairline">
+              {SHORTCUT_ITEMS.map((item) => (
+                <li
+                  key={item.key}
+                  className="flex items-center justify-between gap-4 py-2.5 text-xs"
+                >
+                  <span className="text-muted">{item.desc}</span>
+                  <kbd className="shrink-0 rounded-[2px] border border-hairline-strong bg-sheet-muted px-2 py-0.5 font-sans text-[11px] font-semibold text-ink">
+                    {item.key}
+                  </kbd>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

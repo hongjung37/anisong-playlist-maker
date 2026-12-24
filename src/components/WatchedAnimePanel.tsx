@@ -217,7 +217,7 @@ export function WatchedAnimePanel({
 
       {isOpen && (
         <div
-          className={`${hideToggleButton ? "" : "mt-2 "}rounded-md border border-hairline-strong bg-sheet-muted p-3`}
+          className={`${hideToggleButton ? "" : "mt-2 "}rounded-[2px] border border-hairline bg-sheet-muted p-3`}
         >
           {/* Rating tabs + Random Pick */}
           <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -229,10 +229,10 @@ export function WatchedAnimePanel({
                     key={tab.value}
                     type="button"
                     onClick={() => setRatingTab(tab.value)}
-                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                    className={`rounded-[2px] border px-2 py-0.5 text-[10px] font-medium transition ${
                       active
-                        ? "border-obi bg-obi-soft text-obi-ink"
-                        : "border-hairline bg-sheet text-muted hover:text-ink"
+                        ? "border-accent bg-accent font-semibold text-accent-contrast"
+                        : "border-hairline bg-paper text-muted hover:text-ink"
                     }`}
                   >
                     {tab.label}
@@ -306,10 +306,10 @@ export function WatchedAnimePanel({
                 return (
                   <div
                     key={item.id}
-                    className={`flex items-center gap-1 rounded border transition ${
+                    className={`flex items-center gap-1 rounded-[2px] border transition ${
                       selected
-                        ? "border-cobalt bg-cobalt-soft"
-                        : "border-hairline bg-sheet hover:border-hairline-strong"
+                        ? "border-accent-border bg-accent-soft"
+                        : "border-hairline bg-paper hover:border-ink"
                     }`}
                   >
                     <button
@@ -401,7 +401,7 @@ export function WatchedAnimePanel({
               type="button"
               disabled={submitting || !newTitle.trim()}
               onClick={() => void handleAddWatched()}
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-ink px-2.5 py-1 text-[11px] font-semibold text-sheet transition hover:opacity-90 disabled:opacity-45"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-45"
             >
               {submitting ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
