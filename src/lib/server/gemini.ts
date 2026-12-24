@@ -3,8 +3,11 @@ import type { z } from "zod";
 import { createArrayItemReader } from "@/lib/json-stream";
 import { PublicError } from "@/lib/server/errors";
 
-const MODEL = "gemini-3.8-flash";
-// 실측으로 15곡에 약 60초가 걸린다. 25곡과 바쁜 시간대까지 여유를 둔다.
+const MODEL = "gemini-helium";
+// 이 모델의 기본값은 high다. 비교 시험을 medium으로 했으므로 그대로 고정한다.
+// 3.8 Flash에서는 생각을 건너뛴 셋리에 틀린 곡이 섞였으니 낮출 때는 곡도 확인한다.
+const THINKING_LEVEL = "medium";
+// 실측으로 15곡에 약 35초가 걸린다. 25곡과 바쁜 시간대까지 여유를 둔다.
 const TIMEOUT_MS = 180_000;
 
 function errorStatus(err: unknown): number | undefined {
@@ -68,6 +71,7 @@ async function requestReply<T>(
     store: false,
     system_instruction: params.systemInstruction,
     input: params.input,
+    generation_config: { thinking_level: THINKING_LEVEL } as const,
     response_format: {
       type: "text" as const,
       mime_type: "application/json" as const,

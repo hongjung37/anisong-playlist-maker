@@ -36,7 +36,7 @@
         │
         ▼  (POST /api/playlist/generate · NDJSON 실시간 진행률 스트리밍)
 [2. AI 구조화 큐레이션]
-  Gemini (`gemini-3.8-flash`)가 JSON 스키마 기반으로
+  Gemini (`gemini-helium`)가 JSON 스키마 기반으로
   원어/로마자 이중 표기 · 작품명 · 셋리 섹션(오프닝/빌드업/피크/앵콜) · 선곡 이유 생성
         │  (+ 최근 생성 곡 제외 / 아는 곡 0%·100% 후처리 필터링)
         ▼
@@ -62,7 +62,7 @@
   - **AniList 작품 자동완성 (`/api/anime/search`)**: 별도 API 키 없이 작품 검색 및 커버/연도 매칭.
   - **AniList 공개 시청 목록 불러오기 (`/api/anilist/user`)**: AniList 닉네임으로 시청 완료/시청 중 작품과 평점을 불러와 시드로 선택 (`AniListSeedImporter`).
   - **내 본 작품 보관함 (`/api/user/watched-anime`, `.data/watched-anime.json`)**: 내가 본 애니메이션을 평점·장르·선호 순위와 함께 로컬에 보관하고, 필터·랜덤 추출·직접 추가/삭제는 물론 **3단계 선곡 반영 모드(`반영 안 함` / `본 작품 위주` / `안 본 작품 발굴`)**를 지원 (`WatchedAnimePanel`).
-- **Gemini API 기반 구조화 선곡 (`gemini-3.8-flash`, `@google/genai`)**:
+- **Gemini API 기반 구조화 선곡 (`gemini-helium`, `@google/genai`)**:
   - **시드**(최대 6개), **무드 태그**, **장르/사운드 칩**(10종), **곡 유형**(`OP`, `ED`, `INSERT`, `OST`, `CHARACTER`), **시대 필터**(`ALL`, `2020s`, `2010s`, `2000s`, `classic`), **곡 수**(5~25곡), **커스텀 프리셋 저장**, **자연어 메모** 조합.
   - **4단계 대중성/인지도 슬라이더**: `메가히트` → `대중+명곡` → `숨은 명곡` → `코어 선곡(딥컷)`.
   - **최근 생성 곡 제외**: 직전 생성 히스토리(최대 10턴) 곡을 프롬프트와 서버 후처리로 중복 제외.
@@ -70,7 +70,7 @@
   - **데모 폴백 지원**: `GEMINI_API_KEY` 미설정 환경에서도 내장 카탈로그로 선곡·필터링 체험 가능.
 
 ### 2. YouTube 라이브러리 취향 DNA & 아는 곡 비중 조절 (`/api/youtube/library`, `/api/taste/profile`)
-- **페이지네이션 라이브러리 수집**: YouTube 로그인 후 재생목록(최대 100개 목록) 및 좋아요 곡을 페이지네이션으로 최대 **500곡**까지 불러와 `gemini-3.8-flash`로 **취향 DNA** 추출 (반영 토글 지원).
+- **페이지네이션 라이브러리 수집**: YouTube 로그인 후 재생목록(최대 100개 목록) 및 좋아요 곡을 페이지네이션으로 최대 **500곡**까지 불러와 `gemini-helium`으로 **취향 DNA** 추출 (반영 토글 지원).
 - **5단계 아는 곡 비중(Familiarity Level)**: `0% (전부 새로움)` · `25% (발굴 위주)` · `50% (황금 밸런스)` · `75% (애청곡 중심)` · `100% (내 곡만)`.
 - **계정별 아는 곡 스코프 & 원클릭 등록 (`/api/user/known-track`)**: 계정 키(`knownByAccounts`)별로 아는 곡을 분리 추적하며, 셋리에서 버튼 한 번으로 수동 등록/해제 가능.
 
@@ -122,7 +122,7 @@
 
 - **Framework**: Next.js `16.4.6` (App Router, `cacheComponents`), React `19.3.0`, TypeScript `5`
 - **Styling / UI**: Tailwind CSS `4.3.3`, `lucide-react`
-- **AI / Validation**: `@google/genai` (`gemini-3.8-flash`), `zod`
+- **AI / Validation**: `@google/genai` (`gemini-helium`), `zod`
 - **Testing**: Vitest `4` (`npm test`)
 - **External APIs**: AniList GraphQL API, Google Gemini API, YouTube Data API v3 & YouTube IFrame Player API, Spotify Web API
 

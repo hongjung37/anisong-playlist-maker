@@ -49,6 +49,10 @@ describe("requestGeminiJson", () => {
     await expect(requestGeminiJson(params)).resolves.toEqual({ ok: true });
     expect(create).toHaveBeenCalledTimes(2);
     expect(create.mock.calls[0][1]).toMatchObject({ timeout_ms: 180_000 });
+    // 지정하지 않으면 모델 기본값(high)으로 느리고 비싸게 돌아간다.
+    expect(create.mock.calls[0][0]).toMatchObject({
+      generation_config: { thinking_level: "medium" },
+    });
   });
 
   it("does not retry API failures and hides the raw reason", async () => {
