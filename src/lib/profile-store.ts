@@ -12,6 +12,7 @@ import type {
   KnownTrackItem,
   PlaylistGenerateRequest,
   PlaylistHistoryEntry,
+  ShareSummary,
   StoredUserData,
   TasteProfile,
 } from "@/types/playlist";
@@ -29,7 +30,9 @@ export async function resolveUserAccountKey(): Promise<string> {
   if (ytSession?.accountId) {
     return `yt_${sanitizeStorageKey(ytSession.accountId)}`;
   }
-  if (ytSession?.displayName) {
+  // 이름은 사람마다 다르다는 보장이 없다. 채널을 확인하지 못한 방문자는 모두
+  // 같은 기본 이름이라, 공개 서버에서 키로 쓰면 보관함 하나를 함께 쓰게 된다.
+  if (ytSession?.displayName && !isPublicDeployment()) {
     const hash = crypto
       .createHash("sha256")
       .update(ytSession.displayName)
@@ -53,6 +56,7 @@ function createEmptyUserData(accountKey: string): StoredUserData {
     customPresets: [],
     manualKnownTracks: [],
     anilistUsername: null,
+    shares: [],
   };
 }
 
@@ -75,6 +79,7 @@ function normalizeUserData(
       typeof stored.anilistUsername === "string"
         ? stored.anilistUsername
         : null,
+    shares: list(stored.shares),
   };
 }
 
@@ -106,6 +111,8 @@ export async function saveUserTasteProfile(
 }
 
 export const MAX_UNPINNED_HISTORY = 50;
+const MAX_CUSTOM_PRESETS = 15;
+const MAX_MANUAL_KNOWN_TRACKS = 500;
 
 export async function hasOtherAccountFiles(
   currentKey: string
@@ -227,7 +234,7 @@ export async function saveUserState(
       next.lastPlaylist = patch.lastPlaylist;
     }
     if (patch.customPresets !== undefined) {
-      next.customPresets = patch.customPresets.slice(0, 15);
+      next.customPresets = patch.customPresets.slice(0, MAX_CUSTOM_PRESETS);
     }
     if (patch.anilistUsername !== undefined) {
       next.anilistUsername = patch.anilistUsername?.trim() || null;
@@ -271,6 +278,109 @@ function normalizeKnownTitle(raw: string): string {
     );
 }
 
+export async function addUserShare(
+  share: ShareSummary,
+  accountKey: string
+): Promise<void> {
+  await mutateUserData(accountKey, (current) => {
+    const shares = current.shares ?? [];
+    if (shares.some((item) => item.id === share.id)) return null;
+    return { ...current, shares: [share, ...shares] };
+  });
+}
+
+export async function removeUserShare(
+  id: string,
+  accountKey: string
+): Promise<void> {
+  await mutateUserData(accountKey, (current) => {
+    const shares = (current.shares ?? []).filter((item) => item.id !== id);
+    if (shares.length === (current.shares ?? []).length) return null;
+    return { ...current, shares };
+  });
+}
+
+/** 고치던 셋리는 보관함의 원본과 다를 수 있다. 다르면 한 항목으로 남긴다. */
+function keepReplacedPlaylist(
+  current: StoredUserData,
+  replacement: GeneratedPlaylist
+): PlaylistHistoryEntry[] {
+  const { lastPlaylist, playlistHistory, updatedAt } = current;
+  if (!lastPlaylist || lastPlaylist.tracks.length === 0) return playlistHistory;
+  const saved = JSON.stringify(lastPlaylist);
+  const alreadyKept = [replacement, ...playlistHistory.map((e) => e.playlist)];
+  if (alreadyKept.some((playlist) => JSON.stringify(playlist) === saved)) {
+    return playlistHistory;
+  }
+  return [
+    {
+      id: `pl-kept-${crypto.createHash("sha256").update(saved).digest("hex").slice(0, 16)}`,
+      createdAt: updatedAt,
+      title: lastPlaylist.title,
+      trackCount: lastPlaylist.tracks.length,
+      mode: lastPlaylist.mode,
+      ...(lastPlaylist.sourceRequest
+        ? { request: lastPlaylist.sourceRequest }
+        : {}),
+      playlist: lastPlaylist,
+    },
+    ...playlistHistory,
+  ];
+}
+
+/**
+ * source의 내용을 계정에 합친다. 방금 보던 셋리는 그대로 이어서 보여 주고,
+ * 취향이나 프리셋처럼 겹치는 설정은 계정에 있던 것을 앞세운다.
+ */
+export async function mergeUserData(
+  source: StoredUserData,
+  accountKey: string
+): Promise<StoredUserData> {
+  return mutateUserData(accountKey, (current) => {
+    const uniqueBy = <T>(items: T[], keyOf: (item: T) => string): T[] => {
+      const seen = new Set<string>();
+      return items.filter((item) => {
+        const key = keyOf(item);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const history = uniqueBy(
+      [
+        ...source.playlistHistory,
+        ...(source.lastPlaylist
+          ? keepReplacedPlaylist(current, source.lastPlaylist)
+          : current.playlistHistory),
+      ],
+      (entry) => entry.id
+    ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return {
+      ...current,
+      lastPlaylist: source.lastPlaylist ?? current.lastPlaylist,
+      playlistHistory: capPlaylistHistory(history),
+      tasteProfile: current.tasteProfile ?? source.tasteProfile,
+      anilistUsername: current.anilistUsername ?? source.anilistUsername,
+      customPresets: uniqueBy(
+        [...(current.customPresets ?? []), ...(source.customPresets ?? [])],
+        (preset) => preset.id
+      ).slice(0, MAX_CUSTOM_PRESETS),
+      manualKnownTracks: uniqueBy(
+        [
+          ...(source.manualKnownTracks ?? []),
+          ...(current.manualKnownTracks ?? []),
+        ],
+        (track) => track.videoId ?? normalizeKnownTitle(track.rawTitle)
+      ).slice(0, MAX_MANUAL_KNOWN_TRACKS),
+      shares: uniqueBy(
+        [...(source.shares ?? []), ...(current.shares ?? [])],
+        (share) => share.id
+      ),
+    };
+  });
+}
+
 export async function toggleUserManualKnownTrack(
   track: KnownTrackItem,
   known: boolean,
@@ -293,7 +403,7 @@ export async function toggleUserManualKnownTrack(
     let nextList: KnownTrackItem[];
     if (known) {
       const filtered = existing.filter((item) => !matchesTrack(item));
-      nextList = [track, ...filtered].slice(0, 500);
+      nextList = [track, ...filtered].slice(0, MAX_MANUAL_KNOWN_TRACKS);
     } else {
       nextList = existing.filter((item) => !matchesTrack(item));
     }

@@ -258,7 +258,16 @@ export interface StoredUserData {
   customPresets?: CustomPreset[];
   manualKnownTracks?: KnownTrackItem[];
   anilistUsername?: string | null;
+  /** 이 계정이 만든 공유 링크. 셋리를 고친 뒤에도 예전 링크를 지울 수 있게 한다. */
+  shares?: ShareSummary[];
   hasOtherAccountData?: boolean;
+}
+
+export interface ShareSummary {
+  id: string;
+  title: string;
+  trackCount: number;
+  createdAt: string;
 }
 
 export interface YouTubeQuotaStatus {

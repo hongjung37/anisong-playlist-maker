@@ -9,15 +9,16 @@ import { isPublicDeployment } from "@/lib/server/deployment";
 import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
+import { createYouTubeSearchGuard } from "@/lib/server/youtube-search-guard";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import {
   isCachedMatchDoubtful,
+  saveSearchedMatches,
   searchYouTubeTrack,
   YouTubeApiError,
 } from "@/lib/youtube";
 import {
   lookupCachedYouTubeMatch,
-  saveCachedYouTubeBatch,
   saveCachedYouTubeMatch,
 } from "@/lib/youtube-cache";
 import { recordYouTubeCacheHit } from "@/lib/youtube-quota";
@@ -180,6 +181,7 @@ export async function POST(request: NextRequest) {
       match: NonNullable<Awaited<ReturnType<typeof searchYouTubeTrack>>>;
     }> = [];
 
+    const beforeSearch = createYouTubeSearchGuard(request.headers);
     await Promise.all(
       cacheMissTracks.map(async (track) => {
         const match = await searchYouTubeTrack(track, auth, {
@@ -187,6 +189,7 @@ export async function POST(request: NextRequest) {
           excludeVideoIds: parsed.data.excludeVideoIds,
           maxStepCount: 4,
           throwOnError: true,
+          beforeSearch,
         });
         if (match) {
           newlyFound.push({ track, match });
@@ -200,8 +203,11 @@ export async function POST(request: NextRequest) {
       })
     );
 
-    if (newlyFound.length > 0) {
-      await saveCachedYouTubeBatch(newlyFound).catch((err) => {
+    // "다른 영상"은 한 사람의 취향이다. 공개 서버에서는 공용 캐시에 남기지 않는다.
+    const isPersonalChoice =
+      isPublicDeployment() && parsed.data.excludeVideoIds.length > 0;
+    if (newlyFound.length > 0 && !isPersonalChoice) {
+      await saveSearchedMatches(newlyFound).catch((err) => {
         console.warn("[youtube-cache] Failed to persist resolved tracks:", err);
       });
     }

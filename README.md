@@ -237,4 +237,4 @@ Windows PowerShell에서는 `Copy-Item .env.example .env.local`을 사용할 수
   - Redirect URI: `http://localhost:3000/api/auth/spotify/callback` (Spotify 정책상 루프백 IP가 필요한 경우 `http://127.0.0.1:3000/api/auth/spotify/callback` 등록 후 `NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000` 설정)
 - `NEXT_PUBLIC_APP_URL`: OAuth 리디렉션 URI 생성을 위한 앱 기본 URL (기본값 `http://localhost:3000`)
 - `AUTH_COOKIE_SECRET`: OAuth 세션 쿠키 AES-256-GCM 암호화용 임의 문자열 (공개 모드에서는 32자 이상 필수)
-- `ANITUNE_MODE`, `ANITUNE_DATA_DIR`, `ANITUNE_STORAGE`, `ANITUNE_DAILY_AI_LIMIT`, `TRUSTED_PROXY_HOPS`: 공개 배포용. [docs/deployment.md](docs/deployment.md) 참고
+- `ANITUNE_MODE`, `ANITUNE_DATA_DIR`, `ANITUNE_STORAGE`, `ANITUNE_DAILY_AI_LIMIT`, `TRUSTED_PROXY_HOPS`, `YOUTUBE_DAILY_QUOTA`: 공개 배포용. [docs/deployment.md](docs/deployment.md) 참고

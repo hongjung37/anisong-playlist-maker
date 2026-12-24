@@ -70,7 +70,7 @@ commit;
 2. `users/*.json`을 읽어 `accounts` → `playlist_history` → `custom_presets` → `known_tracks` 순서로 넣는다. `known_tracks`에는 `manualKnownTracks`만 넣는다. 유튜브에서 가져온 목록은 `taste_profile` 안에 그대로 둔다.
 3. `watched-anime.json`은 `local_default` 계정으로, `watched/*.json`은 파일 이름의 계정으로 넣는다.
 4. `youtube-cache.json`의 `entries`는 `youtube_matches`로, 각 항목의 `knownByAccounts`는 `youtube_known_tracks`로 나눈다. 계정 행이 없는 키는 `accounts`에 먼저 만든다.
-5. `shares/*.json`을 `shares`에 넣는다. ID가 바뀌면 이미 퍼진 링크가 깨지므로 그대로 쓴다.
+5. `shares/*.json`을 `shares`에 넣는다. 계정 문서의 `shares` 목록은 `owner_key`로 다시 만들 수 있으니 넣지 않는다. ID가 바뀌면 이미 퍼진 링크가 깨지므로 그대로 쓴다.
 6. `youtube-quota.json`은 하루짜리 값이라 버려도 된다.
 7. 파일 수와 행 수를 비교하고, 계정 몇 개를 골라 `/api/user/state` 응답이 전과 같은지 본다.
 

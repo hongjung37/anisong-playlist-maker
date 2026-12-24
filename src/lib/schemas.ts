@@ -7,7 +7,10 @@ import type {
 } from "@/types/playlist";
 
 /** 셋리 하나에 담을 수 있는 최대 곡 수. "5곡 추가"를 반복해도 여기서 멈춘다. */
+/** AI로 늘릴 수 있는 곡 수 */
 export const MAX_SETLIST_TRACKS = 60;
+/** 받아 주는 곡 수. 상한이 없던 때 길게 늘린 셋리도 고치고 저장할 수 있어야 한다. */
+export const MAX_STORED_TRACKS = 200;
 export const MAX_EXPORT_TRACKS = 50;
 
 export const SceneSchema = z.enum(["anime", "vocaloid", "rhythm_doujin"]);
@@ -44,12 +47,13 @@ export const PlaylistTrackSchema = z.object({
   animeTitleJapanese: optionalText(200),
   animeTitleRomaji: optionalText(200),
   themeType: ThemeTypeSchema,
-  themeLabel: optionalText(80),
+  // AI가 쓴 글이라 길이가 들쭉날쭉하다. 빡빡하게 잡으면 셋리 전체가 저장되지 않는다.
+  themeLabel: optionalText(300),
   year: z.number().int().nullable().optional().default(null),
-  bpmVibe: optionalText(120),
-  reason: optionalText(1000),
-  setlistSection: text(40).optional(),
-  composer: text(120).optional(),
+  bpmVibe: optionalText(300),
+  reason: optionalText(3000),
+  setlistSection: text(120).optional(),
+  composer: text(300).optional(),
   energy: z.number().min(0).max(100).optional(),
   inUserLibrary: z.boolean().optional(),
   needsCheck: z.boolean().optional(),
@@ -71,10 +75,10 @@ export const GeneratedPlaylistSchema = z.object({
   mode: z.enum(["gemini", "demo-fallback"]),
   scenes: z.array(SceneSchema).max(3).optional(),
   sourceRequest: SourceRequestSchema.optional(),
-  tracks: z.array(PlaylistTrackSchema).max(MAX_SETLIST_TRACKS),
+  tracks: z.array(PlaylistTrackSchema).max(MAX_STORED_TRACKS),
   orderBeforeArrange: z
-    .array(z.object({ id: text(80).min(1), section: text(40).optional() }))
-    .max(MAX_SETLIST_TRACKS)
+    .array(z.object({ id: text(80).min(1), section: text(120).optional() }))
+    .max(MAX_STORED_TRACKS)
     .optional(),
 }) as unknown as z.ZodType<GeneratedPlaylist>;
 

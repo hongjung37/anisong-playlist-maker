@@ -89,6 +89,26 @@ describe("rate limiting", () => {
     expect(hit(2500)).toBe(true);
   });
 
+  it("restores a daily limit at once at midnight in Korea", () => {
+    const limiter = new MemoryRateLimiter();
+    const daily = {
+      name: "daily",
+      limit: 5,
+      windowMs: 86_400_000,
+      resetsAtMidnightOffsetMs: 9 * 3_600_000,
+    };
+    const burst = (at: string) =>
+      Array.from({ length: 6 }, () =>
+        limiter.consume(daily, "all", Date.parse(at))
+      );
+    const allowed = (at: string) => burst(at).filter((r) => r.allowed).length;
+
+    expect(allowed("2026-01-14T12:00:00Z")).toBe(5);
+    const [blocked] = burst("2026-01-14T14:59:00Z");
+    expect(blocked).toEqual({ allowed: false, retryAfterSec: 60 });
+    expect(allowed("2026-01-14T15:00:00Z")).toBe(5);
+  });
+
   it("ignores spoofed entries on the left of X-Forwarded-For", () => {
     const headers = new Headers({ "x-forwarded-for": "6.6.6.6, 1.2.3.4" });
     expect(getClientAddress(headers)).toBe("1.2.3.4");

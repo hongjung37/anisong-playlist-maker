@@ -4,9 +4,9 @@ import { isPublicDeployment } from "@/lib/server/deployment";
 import { apiErrorResponse } from "@/lib/server/errors";
 import { readJsonBody } from "@/lib/server/request";
 import {
+  getYouTubeDailyQuota,
   getYouTubeQuotaStatus,
   setManualYouTubeQuotaUsed,
-  YOUTUBE_DAILY_QUOTA_LIMIT,
 } from "@/lib/youtube-quota";
 
 export async function GET() {
@@ -15,8 +15,8 @@ export async function GET() {
 }
 
 const PatchSchema = z.object({
-  usedUnits: z.number().min(0).max(YOUTUBE_DAILY_QUOTA_LIMIT).optional(),
-  remainingUnits: z.number().min(0).max(YOUTUBE_DAILY_QUOTA_LIMIT).optional(),
+  usedUnits: z.number().min(0).optional(),
+  remainingUnits: z.number().min(0).optional(),
 });
 
 export async function PATCH(request: NextRequest) {
@@ -30,9 +30,16 @@ export async function PATCH(request: NextRequest) {
     }
     const body = await readJsonBody(request);
     const parsed = PatchSchema.safeParse(body);
-    if (!parsed.success) {
+    const dailyQuota = getYouTubeDailyQuota();
+    if (
+      !parsed.success ||
+      Math.max(parsed.data.usedUnits ?? 0, parsed.data.remainingUnits ?? 0) >
+        dailyQuota
+    ) {
       return NextResponse.json(
-        { error: "유효한 유닛 값을 입력해 주세요 (0 ~ 10,000)." },
+        {
+          error: `유효한 유닛 값을 입력해 주세요 (0 ~ ${dailyQuota.toLocaleString("ko-KR")}).`,
+        },
         { status: 400 }
       );
     }
@@ -41,7 +48,7 @@ export async function PATCH(request: NextRequest) {
       parsed.data.usedUnits !== undefined
         ? parsed.data.usedUnits
         : parsed.data.remainingUnits !== undefined
-          ? YOUTUBE_DAILY_QUOTA_LIMIT - parsed.data.remainingUnits
+          ? dailyQuota - parsed.data.remainingUnits
           : null;
 
     if (used === null) {

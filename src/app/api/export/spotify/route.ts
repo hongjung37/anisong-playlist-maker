@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
   MAX_EXPORT_TRACKS,
-  MAX_SETLIST_TRACKS,
+  MAX_STORED_TRACKS,
   PlaylistTrackSchema,
 } from "@/lib/schemas";
 import { apiErrorResponse } from "@/lib/server/errors";
@@ -16,7 +16,7 @@ const ExportSchema = z.object({
   title: z.string().min(1).max(100),
   description: z.string().max(300).optional().default(""),
   isPublic: z.boolean().default(false),
-  tracks: z.array(PlaylistTrackSchema).min(1).max(MAX_SETLIST_TRACKS),
+  tracks: z.array(PlaylistTrackSchema).min(1).max(MAX_STORED_TRACKS),
 });
 
 export async function POST(request: NextRequest) {

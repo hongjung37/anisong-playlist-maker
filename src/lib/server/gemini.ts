@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import { createArrayItemReader } from "@/lib/json-stream";
 import { PublicError } from "@/lib/server/errors";
+import { enforceDailyAiLimit } from "@/lib/server/rate-limit";
 
 const MODEL = "gemini-helium";
 // 이 모델의 기본값은 high다. 비교 시험을 medium으로 했으므로 그대로 고정한다.
@@ -155,6 +156,7 @@ function seconds(ms: number): string {
 export async function requestGeminiJson<T>(
   params: GeminiJsonParams<T>
 ): Promise<T> {
+  enforceDailyAiLimit();
   // SDK는 서버가 바쁘면 알아서 여러 번 다시 보낸다. 실제로 나간 횟수를 센다.
   let httpStatuses: Array<number | string> = [];
   const ai = new GoogleGenAI({

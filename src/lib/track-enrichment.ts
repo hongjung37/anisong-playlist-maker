@@ -2,6 +2,7 @@ import { enrichTracksWithAniList } from "@/lib/anilist";
 import { mergeKnownTrackLists } from "@/lib/gemini-curator";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import { readUserData, resolveUserAccountKey } from "@/lib/profile-store";
+import type { YouTubeSearchGuard } from "@/lib/server/youtube-search-guard";
 import {
   enrichTracksWithYouTube,
   getYouTubeThumbnailUrl,
@@ -39,11 +40,12 @@ export async function loadUserTrackContext(): Promise<{
 export async function enrichPlaylistTracks(
   tracks: PlaylistTrack[],
   ytAuth: { accessToken?: string; apiKey?: string },
-  knownTracks: KnownTrackItem[]
+  knownTracks: KnownTrackItem[],
+  beforeSearch?: YouTubeSearchGuard
 ): Promise<PlaylistTrack[]> {
   const [aniListEnriched, ytEnriched] = await Promise.all([
     enrichTracksWithAniList(tracks),
-    enrichTracksWithYouTube(tracks, ytAuth, { knownTracks }),
+    enrichTracksWithYouTube(tracks, ytAuth, { knownTracks, beforeSearch }),
   ]);
 
   return tracks.map((track, idx) => {

@@ -1,4 +1,5 @@
 import { findLineages } from "@/lib/artist-lineage";
+import { isGenericOriginLabel } from "@/lib/platform-links";
 import { classifyMood, estimateEnergy, parseBpm } from "@/lib/setlist-arc";
 import type { PlaylistTrack } from "@/types/playlist";
 
@@ -42,8 +43,19 @@ const KIND_ORDER: ConnectionKind[] = [
 const normalize = (value: string | undefined) =>
   (value ?? "").toLowerCase().replace(/[\s·・\-_'"!！?？.,:：/()（）]/g, "");
 
+/** 보컬로이드 곡의 animeTitle은 작품이 아니라 "하츠네 미쿠" 같은 보컬 이름이다. */
+function hasRealWork(track: PlaylistTrack): boolean {
+  return (
+    track.scene !== "vocaloid" &&
+    track.themeType !== "VOCALOID" &&
+    track.themeType !== "UTAITE" &&
+    !isGenericOriginLabel(track.animeTitle)
+  );
+}
+
 /** "주술회전 2기", "주술회전 시부야 사변"을 같은 작품으로 본다. */
 function isSameWork(a: PlaylistTrack, b: PlaylistTrack): boolean {
+  if (!hasRealWork(a) || !hasRealWork(b)) return false;
   const first = normalize(a.animeTitle);
   const second = normalize(b.animeTitle);
   if (first.length < 2 || second.length < 2) return false;

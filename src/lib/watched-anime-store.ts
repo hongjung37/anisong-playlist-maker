@@ -127,6 +127,22 @@ export async function addWatchedAnime(
   });
 }
 
+/** 같은 작품이 양쪽에 있으면 toKey에 있던 기록을 남긴다. */
+export async function mergeWatchedAnime(
+  fromKey: string,
+  toKey: string
+): Promise<void> {
+  const incoming = await readWatchedAnime(fromKey);
+  if (incoming.length === 0) return;
+  await mutateItems(toKey, (current) => {
+    const known = new Set(current.map((item) => normalizeTitleKey(item.title)));
+    const added = incoming.filter(
+      (item) => !known.has(normalizeTitleKey(item.title))
+    );
+    return added.length > 0 ? [...current, ...added] : null;
+  });
+}
+
 export async function removeWatchedAnime(
   id: string,
   accountKey?: string

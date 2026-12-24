@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { isPublicDeployment } from "@/lib/server/deployment";
 import { PublicError } from "@/lib/server/errors";
 
@@ -5,6 +6,11 @@ export interface RateLimitRule {
   name: string;
   limit: number;
   windowMs: number;
+  /**
+   * 정해진 시각에 한도가 통째로 되살아난다. 값은 UTC보다 앞선 시간이다.
+   * 없으면 직전 창의 횟수를 함께 세는 슬라이딩 윈도를 쓴다.
+   */
+  resetsAtMidnightOffsetMs?: number;
 }
 
 const MINUTE = 60_000;
@@ -47,7 +53,10 @@ export class MemoryRateLimiter {
     now = Date.now()
   ): { allowed: boolean; retryAfterSec: number } {
     const key = `${rule.name}:${subject}`;
-    const windowStart = Math.floor(now / rule.windowMs) * rule.windowMs;
+    const offset = rule.resetsAtMidnightOffsetMs ?? 0;
+    const windowStart =
+      Math.floor((now + offset) / rule.windowMs) * rule.windowMs - offset;
+    const isSliding = rule.resetsAtMidnightOffsetMs === undefined;
     let bucket = this.buckets.get(key);
 
     if (!bucket || bucket.windowStart !== windowStart) {
@@ -55,7 +64,7 @@ export class MemoryRateLimiter {
       bucket = {
         windowStart,
         count: 0,
-        previousCount: isAdjacent && bucket ? bucket.count : 0,
+        previousCount: isSliding && isAdjacent && bucket ? bucket.count : 0,
       };
       this.buckets.delete(key);
       this.buckets.set(key, bucket);
@@ -88,6 +97,7 @@ export class MemoryRateLimiter {
 
 const globalLimiter = globalThis as typeof globalThis & {
   __anituneRateLimiter?: MemoryRateLimiter;
+  __anituneServiceLimiter?: MemoryRateLimiter;
 };
 
 function getLimiter(): MemoryRateLimiter {
@@ -96,18 +106,74 @@ function getLimiter(): MemoryRateLimiter {
 }
 
 /**
+ * 서비스 전체 상한은 따로 센다. 방문자 기록과 섞어 두면 방문자가 많을 때 오래된
+ * 항목으로 밀려나 하루 상한이 0부터 다시 시작한다.
+ */
+function getServiceLimiter(): MemoryRateLimiter {
+  globalLimiter.__anituneServiceLimiter ??= new MemoryRateLimiter();
+  return globalLimiter.__anituneServiceLimiter;
+}
+
+/** 신뢰하는 앞단 프록시 수. 0이면 X-Forwarded-For를 아예 믿지 않는다. */
+function getTrustedProxyHops(): number {
+  const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
+  const parsed = raw ? Number(raw) : 1;
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
+}
+
+/**
+ * 같은 회선이면 같은 값이 되도록 주소를 정리한다. IPv6는 한 사람이 /64를 통째로
+ * 받아 주소를 얼마든지 바꿀 수 있으므로 앞 64비트만 남긴다.
+ */
+function toNetworkKey(raw: string): string {
+  const address = raw
+    .replace(/^\[(.+)\](?::\d+)?$/, "$1")
+    .replace(/^(\d+(?:\.\d+){3}):\d+$/, "$1")
+    .replace(/%.*$/, "");
+  if (isIP(address) !== 6) return address;
+
+  // URL 파서가 0을 줄이고 IPv4 표기를 16진수로 바꿔 표기를 하나로 맞춘다.
+  const canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  const [head, tail] = canonical.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = [
+    ...left,
+    ...Array<string>(8 - left.length - right.length).fill("0"),
+    ...right,
+  ];
+  const isMappedIpv4 =
+    groups.slice(0, 5).every((group) => group === "0") && groups[5] === "ffff";
+  if (isMappedIpv4) {
+    return groups
+      .slice(6)
+      .flatMap((group) => {
+        const value = parseInt(group, 16);
+        return [value >> 8, value & 255];
+      })
+      .join(".");
+  }
+  return `${groups.slice(0, 4).join(":")}::/64`;
+}
+
+/**
  * 앞단 프록시가 붙인 X-Forwarded-For에서 방문자 주소를 고른다.
  * 왼쪽 값은 방문자가 마음대로 써 넣을 수 있으므로, 신뢰하는 프록시 수만큼
- * 오른쪽에서 센다.
+ * 오른쪽에서 센다. 프록시가 없으면 믿을 주소가 없어 모두를 한 방문자로 센다.
  */
 export function getClientAddress(headers: Headers): string {
-  const hops = Math.max(1, Number(process.env.TRUSTED_PROXY_HOPS) || 1);
+  const hops = getTrustedProxyHops();
+  if (hops === 0) return "unknown";
   const chain = (headers.get("x-forwarded-for") ?? "")
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
   if (chain.length === 0) return "unknown";
-  return chain[Math.max(0, chain.length - hops)];
+  return toNetworkKey(chain[Math.max(0, chain.length - hops)]);
+}
+
+export function consumeVisitorLimit(headers: Headers, rule: RateLimitRule) {
+  return getLimiter().consume(rule, getClientAddress(headers));
 }
 
 function getDailyAiLimit(): number {
@@ -125,26 +191,36 @@ function formatWait(seconds: number): string {
 export function enforceRateLimit(headers: Headers, name: RateLimitName): void {
   if (!isPublicDeployment()) return;
 
-  const limiter = getLimiter();
-  const result = limiter.consume(RATE_LIMITS[name], getClientAddress(headers));
+  const result = consumeVisitorLimit(headers, RATE_LIMITS[name]);
   if (!result.allowed) {
     throw new PublicError(
       `요청이 너무 잦습니다. 약 ${formatWait(result.retryAfterSec)} 뒤에 다시 시도해 주세요.`,
       { status: 429, retryAfterSec: result.retryAfterSec }
     );
   }
+}
 
-  // 한 사람이 아니라 서비스 전체의 하루 Gemini 비용을 막는 상한.
-  if ((name === "generate" || name === "edit") && process.env.GEMINI_API_KEY) {
-    const daily = limiter.consume(
-      { name: "ai-daily", limit: getDailyAiLimit(), windowMs: 24 * HOUR },
-      "all"
+/**
+ * 한 사람이 아니라 서비스 전체의 하루 Gemini 비용을 막는 상한. 잘못된 요청이
+ * 상한을 깎지 않도록 Gemini를 부르기 직전에만 센다.
+ */
+export function enforceDailyAiLimit(): void {
+  if (!isPublicDeployment()) return;
+
+  const daily = getServiceLimiter().consume(
+    {
+      name: "ai-daily",
+      limit: getDailyAiLimit(),
+      windowMs: 24 * HOUR,
+      // "내일 다시 만들 수 있습니다"라는 안내대로 한국 시간 자정에 풀린다.
+      resetsAtMidnightOffsetMs: 9 * HOUR,
+    },
+    "all"
+  );
+  if (!daily.allowed) {
+    throw new PublicError(
+      "오늘 준비된 AI 선곡이 모두 사용되었습니다. 내일 다시 만들 수 있습니다.",
+      { status: 429, retryAfterSec: daily.retryAfterSec }
     );
-    if (!daily.allowed) {
-      throw new PublicError(
-        "오늘 준비된 AI 선곡이 모두 사용되었습니다. 내일 다시 만들 수 있습니다.",
-        { status: 429, retryAfterSec: daily.retryAfterSec }
-      );
-    }
   }
 }

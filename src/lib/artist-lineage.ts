@@ -45,7 +45,7 @@ export const ARTIST_LINEAGES: ArtistLineage[] = [
     id: "sawano",
     label: "사와노 히로유키",
     description: "사와노 히로유키의 곡과 그의 프로젝트에 참여한 보컬",
-    names: ["澤野弘之", "sawano", "sawanohiroyuki", "mizuki", "aimer"],
+    names: ["澤野弘之", "sawano", "sawanohiroyuki", "aimer"],
   },
   {
     id: "ryo-supercell",
@@ -101,17 +101,24 @@ export const ARTIST_LINEAGES: ArtistLineage[] = [
 
 const cache = new WeakMap<object, ArtistLineage[]>();
 
+/** 이름이 "ハチミツロケット" 속 "ハチ"처럼 다른 낱말의 일부면 무시한다. */
 function mentions(haystack: string, name: string): boolean {
-  const index = haystack.indexOf(name);
-  if (index < 0) return false;
-  if (!/^[\x20-\x7e]+$/.test(name)) return true;
-  // 영문 이름은 다른 단어의 일부일 때 무시한다.
+  // 영문 이름은 일본어와 붙여 쓰기도 하므로 영문과 숫자만 낱말로 본다.
+  const wordChar = /^[\x20-\x7e]+$/.test(name) ? /[a-z0-9]/ : /[\p{L}\p{N}]/u;
   const isWordChar = (ch: string | undefined) =>
-    ch !== undefined && /[a-z0-9]/.test(ch);
-  return (
-    !isWordChar(haystack[index - 1]) &&
-    !isWordChar(haystack[index + name.length])
-  );
+    ch !== undefined && wordChar.test(ch);
+
+  let index = haystack.indexOf(name);
+  while (index >= 0) {
+    if (
+      !isWordChar(haystack[index - 1]) &&
+      !isWordChar(haystack[index + name.length])
+    ) {
+      return true;
+    }
+    index = haystack.indexOf(name, index + 1);
+  }
+  return false;
 }
 
 export function findLineages(

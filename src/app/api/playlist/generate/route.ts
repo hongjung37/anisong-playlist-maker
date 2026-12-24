@@ -9,6 +9,10 @@ import {
 import { apiErrorResponse, toPublicMessage } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
+import {
+  createYouTubeSearchGuard,
+  type YouTubeSearchGuard,
+} from "@/lib/server/youtube-search-guard";
 import { enrichTracksWithAniList } from "@/lib/anilist";
 import {
   generatePlaylistWithGemini,
@@ -111,17 +115,21 @@ const RequestSchema = z.object({
 interface GenerateContext {
   accountKey: string;
   ytAuth: { accessToken?: string; apiKey?: string };
+  beforeSearch?: YouTubeSearchGuard;
 }
 
 /**
  * 세션 갱신과 방문자 쿠키 발급은 응답 헤더를 보내기 전에만 할 수 있다.
  * 스트림 안에서 하면 만료된 토큰을 갱신하는 순간 생성이 실패한다.
  */
-async function resolveGenerateContext(): Promise<GenerateContext> {
+async function resolveGenerateContext(
+  headers: Headers
+): Promise<GenerateContext> {
   const accountKey = await resolveUserAccountKey();
   const ytSession = await getValidYouTubeSession();
   return {
     accountKey,
+    beforeSearch: createYouTubeSearchGuard(headers),
     ytAuth: ytSession
       ? { accessToken: ytSession.accessToken }
       : process.env.YOUTUBE_API_KEY
@@ -146,7 +154,7 @@ async function runGeneratePipeline(
     percent: 12,
   });
 
-  const { accountKey, ytAuth } = context;
+  const { accountKey, ytAuth, beforeSearch } = context;
   let effectiveTaste = input.tasteProfile;
   const stored = await readUserData(accountKey);
 
@@ -248,6 +256,7 @@ async function runGeneratePipeline(
   );
   const ytPromise = enrichTracksWithYouTube(playlist.tracks, ytAuth, {
     knownTracks: knownTracksForLookup,
+    beforeSearch,
   });
 
   const [aniListEnriched, ytEnriched] = await Promise.all([
@@ -339,7 +348,7 @@ export async function POST(request: NextRequest) {
       request.headers.get("accept")?.includes("application/x-ndjson") ||
       request.nextUrl.searchParams.get("stream") === "1";
 
-    const context = await resolveGenerateContext();
+    const context = await resolveGenerateContext(request.headers);
 
     if (!wantsStream) {
       const result = await runGeneratePipeline(parsed.data, context);

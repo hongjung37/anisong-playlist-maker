@@ -7,6 +7,7 @@ import {
   isShareId,
   toPublicPlaylist,
 } from "@/lib/share";
+import { readUserData } from "@/lib/profile-store";
 import { makePlaylist, makeTrack } from "./helpers";
 
 beforeEach(() => {
@@ -93,6 +94,20 @@ describe("share links", () => {
     expect(await getShare(share.id)).not.toBeNull();
     expect(await deleteShare(share.id, "owner-c")).toBe(true);
     expect(await getShare(share.id)).toBeNull();
+  });
+
+  it("lists every link its owner made, even after the setlist changed", async () => {
+    const owner = "owner-list";
+    const ids = async () =>
+      (await readUserData(owner)).shares?.map((item) => item.id);
+    const first = await createShare(playlist, owner);
+    const second = await createShare({ ...playlist, title: "나중" }, owner);
+    await createShare(playlist, owner);
+    expect(await ids()).toEqual([second.id, first.id]);
+
+    expect(await deleteShare(first.id, owner)).toBe(true);
+    expect(await getShare(first.id)).toBeNull();
+    expect(await ids()).toEqual([second.id]);
   });
 
   it("rejects malformed ids before touching storage", async () => {

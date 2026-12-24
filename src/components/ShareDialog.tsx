@@ -17,7 +17,11 @@ import {
   type CardFormat,
   type CardTheme,
 } from "@/lib/card/options";
-import type { GeneratedPlaylist, ShareLinkResponse } from "@/types/playlist";
+import type {
+  GeneratedPlaylist,
+  ShareLinkResponse,
+  ShareSummary,
+} from "@/types/playlist";
 
 interface ShareDialogProps {
   playlist: GeneratedPlaylist;
@@ -52,11 +56,29 @@ export function ShareDialog({ playlist, onClose }: ShareDialogProps) {
 
 function LinkSection({ playlist }: { playlist: GeneratedPlaylist }) {
   const [share, setShare] = useState<ShareLinkResponse | null>(null);
+  const [myShares, setMyShares] = useState<ShareSummary[]>([]);
   const [busy, setBusy] = useState<"create" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // 셋리가 바뀌면 새 링크가 생기므로, 예전에 만든 링크는 목록에서 지운다.
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/share", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        const { shares } = (await res.json()) as { shares: ShareSummary[] };
+        if (active) setMyShares(shares);
+      })
+      .catch(() => {
+        if (active) setError("전에 만든 링크를 불러오지 못했습니다.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const copy = async (url: string) => {
     try {
@@ -83,6 +105,15 @@ function LinkSection({ playlist }: { playlist: GeneratedPlaylist }) {
       }
       const created = (await res.json()) as ShareLinkResponse;
       setShare(created);
+      setMyShares((prev) => [
+        {
+          id: created.id,
+          title: playlist.title.trim() || "제목 없는 셋리",
+          trackCount: playlist.tracks.length,
+          createdAt: created.createdAt,
+        },
+        ...prev.filter((item) => item.id !== created.id),
+      ]);
       void copy(created.url);
     } catch (err) {
       setError(
@@ -93,17 +124,19 @@ function LinkSection({ playlist }: { playlist: GeneratedPlaylist }) {
     }
   };
 
-  const handleDelete = async () => {
-    if (!share) return;
+  const handleDelete = async (id: string) => {
     setBusy("delete");
     setError(null);
     try {
-      const res = await fetch(`/api/share/${share.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/share/${id}`, { method: "DELETE" });
       if (!res.ok) {
         throw new Error(await readError(res, "링크를 지우지 못했습니다."));
       }
-      setShare(null);
-      setDeleted(true);
+      setMyShares((prev) => prev.filter((item) => item.id !== id));
+      if (share?.id === id) {
+        setShare(null);
+        setDeleted(true);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "링크를 지우지 못했습니다."
@@ -195,7 +228,7 @@ function LinkSection({ playlist }: { playlist: GeneratedPlaylist }) {
             <button
               type="button"
               disabled={busy !== null}
-              onClick={() => void handleDelete()}
+              onClick={() => void handleDelete(share.id)}
               className="ml-auto inline-flex items-center gap-1.5 rounded-[2px] px-2 py-1.5 text-[13px] text-muted transition-colors hover:bg-neg-soft hover:text-neg disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" /> 링크 지우기
@@ -226,7 +259,62 @@ function LinkSection({ playlist }: { playlist: GeneratedPlaylist }) {
           {error}
         </p>
       )}
+
+      <OtherLinks
+        shares={myShares.filter((item) => item.id !== share?.id)}
+        disabled={busy !== null}
+        onDelete={(id) => void handleDelete(id)}
+      />
     </section>
+  );
+}
+
+function OtherLinks({
+  shares,
+  disabled,
+  onDelete,
+}: {
+  shares: ShareSummary[];
+  disabled: boolean;
+  onDelete: (id: string) => void;
+}) {
+  if (shares.length === 0) return null;
+  return (
+    <div className="mt-6">
+      <h4 className="text-[13px] font-semibold text-ink">
+        전에 만든 링크{" "}
+        <span className="font-normal tabular-nums text-subtle">
+          {shares.length}
+        </span>
+      </h4>
+      <ul className="mt-2 max-h-52 divide-y divide-hairline overflow-y-auto border-y border-hairline">
+        {shares.map((item) => (
+          <li key={item.id} className="flex items-center gap-2 py-2">
+            <a
+              href={`/s/${item.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="min-w-0 flex-1 text-[13px] text-ink underline-offset-4 hover:underline"
+            >
+              <span className="block truncate font-medium">{item.title}</span>
+              <span className="block text-xs tabular-nums text-muted">
+                {item.trackCount}곡,{" "}
+                {new Date(item.createdAt).toLocaleDateString("ko-KR")}
+              </span>
+            </a>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onDelete(item.id)}
+              aria-label={`${item.title} 링크 지우기`}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-muted transition-colors hover:bg-neg-soft hover:text-neg disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

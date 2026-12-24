@@ -5,6 +5,8 @@ import {
   verifyOAuthState,
   writeSessionCookie,
 } from "@/lib/oauth";
+import { resolveUserAccountKey } from "@/lib/profile-store";
+import { adoptVisitorData } from "@/lib/visitor-adoption";
 import { fetchExternal } from "@/lib/server/http";
 
 export async function GET(request: NextRequest) {
@@ -86,6 +88,13 @@ export async function GET(request: NextRequest) {
     displayName,
     accountId,
   });
+
+  try {
+    await adoptVisitorData(await resolveUserAccountKey());
+  } catch (err) {
+    // 원본은 남아 있으므로 로그인은 마치고 다음 로그인 때 다시 옮긴다.
+    console.error("[GET /api/auth/spotify/callback] 방문자 데이터 이전 실패:", err);
+  }
 
   return NextResponse.redirect(`${origin}/?connected=spotify`);
 }

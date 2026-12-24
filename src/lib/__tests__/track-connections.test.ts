@@ -60,6 +60,23 @@ describe("findTrackConnections", () => {
     ]);
   });
 
+  it("does not treat a shared vocal synth as the same work", () => {
+    const miku = { scene: "vocaloid", animeTitle: "하츠네 미쿠" } as const;
+    const pair = [
+      makeTrack({ ...miku, id: "a", artist: "Neru", bpmVibe: "162 BPM · 록" }),
+      makeTrack({ ...miku, id: "b", artist: "Omoi", bpmVibe: "90 BPM · 팝" }),
+    ];
+    expect(findTrackConnections(pair, "a")).toEqual([]);
+    expect(describeTransition(pair[0], pair[1]).summary).not.toContain("작품");
+
+    // 작품 이름에 가려지던 계보가 드러난다.
+    const producers = [
+      makeTrack({ ...miku, id: "a", artist: "wowaka" }),
+      makeTrack({ ...miku, id: "b", artist: "DECO*27" }),
+    ];
+    expect(findTrackConnections(producers, "a")[0].kind).toBe("lineage");
+  });
+
   it("matches a shared composer across different performers", () => {
     const pair = [
       makeTrack({
@@ -87,8 +104,27 @@ describe("findLineages", () => {
     const ids = (artist: string) =>
       findLineages(makeTrack({ artist, artistRomaji: "" })).map((l) => l.id);
     expect(ids("SawanoHiroyuki[nZk]:Aimer")).toContain("sawano");
+    expect(ids("SawanoHiroyuki[nZk]:mizuki")).toEqual(["sawano"]);
     expect(ids("Aimersoft")).toEqual([]);
     expect(ids("supercell")).toEqual(["vocaloid-producers", "ryo-supercell"]);
+  });
+});
+
+describe("findLineages with Japanese names", () => {
+  const ids = (artist: string, artistRomaji = "") =>
+    findLineages(makeTrack({ artist, artistRomaji })).map((l) => l.id);
+
+  it("does not confuse artists who share part of a name", () => {
+    expect(ids("水樹奈々", "Nana Mizuki")).toEqual([]);
+    expect(ids("ハチミツロケット")).toEqual([]);
+  });
+
+  it("still finds names next to separators", () => {
+    expect(ids("ハチ feat. 初音ミク")).toEqual(["vocaloid-producers"]);
+    expect(ids("ハチミツロケット × ハチ")).toEqual(["vocaloid-producers"]);
+    expect(ids("放課後ティータイム[平沢唯(CV:豊崎愛生)]")).toEqual([
+      "girls-band",
+    ]);
   });
 });
 

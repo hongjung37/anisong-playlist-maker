@@ -234,6 +234,23 @@ export async function saveCachedYouTubeBatch(
   return updatedCount;
 }
 
+/** "아는 곡" 표시를 다른 계정 키로 옮긴다. */
+export async function transferKnownTracks(
+  fromKey: string,
+  toKey: string
+): Promise<void> {
+  await mutateCache((cache) => {
+    let changed = false;
+    for (const entry of Object.values(cache.entries)) {
+      if (!entry.knownByAccounts?.includes(fromKey)) continue;
+      const accounts = entry.knownByAccounts.filter((key) => key !== fromKey);
+      entry.knownByAccounts = Array.from(new Set([...accounts, toKey]));
+      changed = true;
+    }
+    return changed;
+  });
+}
+
 export async function markTrackKnownInCache(
   track: CacheableTrack,
   accountKey: string,

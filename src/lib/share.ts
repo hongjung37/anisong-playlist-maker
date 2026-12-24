@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { buildPlatformLinks } from "@/lib/platform-links";
+import { addUserShare, removeUserShare } from "@/lib/profile-store";
 import { PublicError } from "@/lib/server/errors";
 import { ensureSections } from "@/lib/setlist-arc";
 import { getRepositories } from "@/lib/storage";
@@ -108,6 +109,15 @@ export async function createShare(
         }
   );
   if (!saved) throw new Error("Share document was not saved");
+  await addUserShare(
+    {
+      id,
+      title: saved.playlist.title,
+      trackCount: saved.playlist.tracks.length,
+      createdAt: saved.createdAt,
+    },
+    ownerKey
+  );
   return saved;
 }
 
@@ -122,6 +132,18 @@ export async function deleteShare(
   ownerKey: string
 ): Promise<boolean> {
   const share = await getShare(id);
-  if (!share || share.ownerKey !== ownerKey) return false;
-  return getRepositories().shares.delete(id);
+  if (share && share.ownerKey !== ownerKey) return false;
+  const deleted = share ? await getRepositories().shares.delete(id) : false;
+  await removeUserShare(id, ownerKey);
+  return deleted;
+}
+
+export async function transferShare(
+  id: string,
+  fromKey: string,
+  toKey: string
+): Promise<void> {
+  await getRepositories().shares.update(id, (share) =>
+    share?.ownerKey === fromKey ? { ...share, ownerKey: toKey } : null
+  );
 }

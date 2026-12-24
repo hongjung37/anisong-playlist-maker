@@ -4,6 +4,7 @@ import { GeneratedPlaylistSchema } from "@/lib/schemas";
 import { apiErrorResponse } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
+import { createYouTubeSearchGuard } from "@/lib/server/youtube-search-guard";
 import { rerollSingleTrackWithGemini } from "@/lib/gemini-curator";
 import {
   enrichPlaylistTracks,
@@ -52,7 +53,8 @@ export async function POST(request: NextRequest) {
     const [enriched] = await enrichPlaylistTracks(
       [replacement],
       ytAuth,
-      knownTracks
+      knownTracks,
+      createYouTubeSearchGuard(request.headers)
     );
 
     return NextResponse.json({ track: enriched });

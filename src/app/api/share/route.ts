@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAppOrigin } from "@/lib/oauth";
-import { resolveUserAccountKey } from "@/lib/profile-store";
+import { readUserData, resolveUserAccountKey } from "@/lib/profile-store";
 import { GeneratedPlaylistSchema } from "@/lib/schemas";
 import { isLoopbackUrl } from "@/lib/server/deployment";
 import { apiErrorResponse } from "@/lib/server/errors";
@@ -11,6 +11,20 @@ import { createShare } from "@/lib/share";
 import type { ShareLinkResponse } from "@/types/playlist";
 
 const CreateShareSchema = z.object({ playlist: GeneratedPlaylistSchema });
+
+/** 내가 만든 링크 목록 */
+export async function GET() {
+  try {
+    const { shares } = await readUserData(await resolveUserAccountKey());
+    return NextResponse.json({ shares: shares ?? [] });
+  } catch (err) {
+    return apiErrorResponse(
+      err,
+      "GET /api/share",
+      "만든 링크를 불러오지 못했습니다."
+    );
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

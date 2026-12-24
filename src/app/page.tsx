@@ -127,6 +127,7 @@ export default function HomePage() {
     }
   };
 
+  const [saveFailed, setSaveFailed] = useState(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const builderRef = useRef<PlaylistBuilderHandle | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -236,7 +237,10 @@ export default function HomePage() {
         } else if (authError) {
           setBanner({
             type: "err",
-            text: `계정 연결 중 오류가 발생했습니다 (${authError}). 연동 설정 안내를 확인해 주세요.`,
+            text:
+              authError === "youtube_channel_unavailable"
+                ? "YouTube 채널을 확인하지 못해 연결하지 않았습니다. 채널이 있는 계정인지 확인하고 잠시 뒤 다시 시도해 주세요."
+                : `계정 연결 중 오류가 발생했습니다 (${authError}). 연동 설정 안내를 확인해 주세요.`,
           });
         }
       }
@@ -278,6 +282,7 @@ export default function HomePage() {
   // 화면 전체 단축키. 곡에 대한 단축키는 PlaylistWorkspace가 처리한다.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       if (builderDrawerOpen) {
         // 드로어 위에 다른 창이 떠 있으면 그 창이 먼저 처리한다.
         if (document.querySelectorAll('[role="dialog"]').length > 1) return;
@@ -342,13 +347,14 @@ export default function HomePage() {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(async () => {
       try {
-        await fetch("/api/user/state", {
+        const res = await fetch("/api/user/state", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ lastPlaylist: next }),
         });
+        setSaveFailed(!res.ok);
       } catch {
-        // Ignore
+        setSaveFailed(true);
       }
     }, 350);
   };
@@ -543,6 +549,7 @@ export default function HomePage() {
         setQueueMatchesViewed(false);
         setPlaylistEpoch((n) => n + 1);
         setPlaylist(generated);
+        setSaveFailed(false);
         if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
         return;
       }
@@ -600,6 +607,7 @@ export default function HomePage() {
       setQueueMatchesViewed(false);
       setPlaylistEpoch((n) => n + 1);
       setPlaylist(generated);
+      setSaveFailed(false);
       if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
     } catch (err) {
       setError(
@@ -800,6 +808,25 @@ export default function HomePage() {
               className="font-semibold underline underline-offset-4"
             >
               다시 불러오기
+            </button>
+          </div>
+        )}
+
+        {saveFailed && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn/30 bg-warn-soft px-4 py-3 text-[13px] text-warn"
+          >
+            <span>
+              마지막으로 고친 내용을 저장하지 못했습니다. 새로고침하면 사라질 수
+              있습니다.
+            </span>
+            <button
+              type="button"
+              onClick={() => syncPlaylistToServer(playlist)}
+              className="font-semibold underline underline-offset-4"
+            >
+              다시 저장
             </button>
           </div>
         )}

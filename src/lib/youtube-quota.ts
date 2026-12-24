@@ -2,7 +2,14 @@ import { getRepositories, SINGLETON_KEY } from "@/lib/storage";
 import type { YouTubeQuotaDocument } from "@/lib/storage/types";
 import type { YouTubeQuotaStatus } from "@/types/playlist";
 
-export const YOUTUBE_DAILY_QUOTA_LIMIT = 10_000;
+/** search.list 한 번에 드는 유닛 */
+export const YOUTUBE_SEARCH_UNITS = 100;
+
+/** Google에서 증액을 받았으면 YOUTUBE_DAILY_QUOTA에 받은 값을 넣는다. */
+export function getYouTubeDailyQuota(): number {
+  const parsed = Number(process.env.YOUTUBE_DAILY_QUOTA);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10_000;
+}
 
 function getPacificDateKey(date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -50,15 +57,16 @@ function createEmptyRecord(ptDate: string): YouTubeQuotaDocument {
 }
 
 function toQuotaStatus(rec: YouTubeQuotaDocument): YouTubeQuotaStatus {
+  const dailyLimit = getYouTubeDailyQuota();
   const remaining = rec.exhausted
     ? 0
-    : Math.max(0, YOUTUBE_DAILY_QUOTA_LIMIT - rec.usedUnits);
+    : Math.max(0, dailyLimit - rec.usedUnits);
   return {
     ptDate: rec.ptDate,
-    dailyLimit: YOUTUBE_DAILY_QUOTA_LIMIT,
+    dailyLimit,
     usedUnits: rec.usedUnits,
     remainingUnits: remaining,
-    exhausted: rec.exhausted || rec.usedUnits >= YOUTUBE_DAILY_QUOTA_LIMIT,
+    exhausted: rec.exhausted || rec.usedUnits >= dailyLimit,
     searchCalls: rec.searchCalls,
     writeCalls: rec.writeCalls,
     readCalls: rec.readCalls,
@@ -116,7 +124,7 @@ export async function recordYouTubeQuotaUsage(delta: {
     if (delta.category === "search") rec.searchCalls += 1;
     else if (delta.category === "write") rec.writeCalls += 1;
     else rec.readCalls += 1;
-    if (rec.usedUnits >= YOUTUBE_DAILY_QUOTA_LIMIT) {
+    if (rec.usedUnits >= getYouTubeDailyQuota()) {
       rec.exhausted = true;
     }
   }).catch(() => undefined);
@@ -132,20 +140,21 @@ export async function recordYouTubeCacheHit(count = 1): Promise<void> {
 export async function markYouTubeQuotaExhausted(): Promise<void> {
   await mutateQuota((rec) => {
     rec.exhausted = true;
-    rec.usedUnits = Math.max(rec.usedUnits, YOUTUBE_DAILY_QUOTA_LIMIT);
+    rec.usedUnits = Math.max(rec.usedUnits, getYouTubeDailyQuota());
   }).catch(() => undefined);
 }
 
 export async function setManualYouTubeQuotaUsed(
   usedUnits: number
 ): Promise<YouTubeQuotaStatus> {
+  const dailyLimit = getYouTubeDailyQuota();
   const rec = await mutateQuota((rec) => {
     const clamped = Math.max(
       0,
-      Math.min(YOUTUBE_DAILY_QUOTA_LIMIT, Math.round(usedUnits))
+      Math.min(dailyLimit, Math.round(usedUnits))
     );
     rec.usedUnits = clamped;
-    rec.exhausted = clamped >= YOUTUBE_DAILY_QUOTA_LIMIT;
+    rec.exhausted = clamped >= dailyLimit;
   });
   return toQuotaStatus(rec);
 }

@@ -675,6 +675,8 @@ function SetlistEditor({
     if (shouldIgnoreShortcut(event)) return;
     // 한글 입력 상태에서도 동작하도록 글자가 아니라 키 위치로 판단한다.
     const { code, shiftKey } = event;
+    // 누르고 있을 때 반복해도 되는 것은 이동뿐이다. X가 반복되면 곡이 줄줄이 빠진다.
+    if (event.repeat && code !== "KeyJ" && code !== "KeyK") return;
     const run = (action: () => void) => {
       event.preventDefault();
       action();
