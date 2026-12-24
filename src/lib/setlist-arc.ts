@@ -255,6 +255,11 @@ export function describeArc(arc: SetlistArc): string {
   const peak = points[peakIndex];
   const first = points[0];
   const last = points[points.length - 1];
+  const lowest = Math.min(...points.map((point) => point.energy));
+  if (peak.energy - lowest < 12) {
+    return `큰 굴곡 없이 에너지 ${lowest}에서 ${peak.energy} 사이로 고르게 이어집니다.`;
+  }
+
   const position = peakIndex / (points.length - 1);
   const where = position < 0.34 ? "초반" : position < 0.67 ? "중반" : "후반";
   const ending =

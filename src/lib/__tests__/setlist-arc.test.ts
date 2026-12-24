@@ -137,6 +137,12 @@ describe("describeArc", () => {
     expect(text).toContain("3번에서 4번으로 넘어갈 때 가장 크게 떨어집니다");
   });
 
+  it("does not invent drama for a flat setlist", () => {
+    expect(describeArc(buildSetlistArc(makeTracks([52, 55, 50, 54])))).toBe(
+      "큰 굴곡 없이 에너지 50에서 55 사이로 고르게 이어집니다."
+    );
+  });
+
   it("handles empty and single-track setlists", () => {
     expect(describeArc(buildSetlistArc([]))).toBe("아직 곡이 없습니다.");
     expect(describeArc(buildSetlistArc(makeTracks([50])))).toContain("한 곡");
