@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
-import { canIssueSessions } from "@/lib/server/deployment";
+import {
+  canIssueSessions,
+  shouldUseSecureCookies,
+} from "@/lib/server/deployment";
 import { fetchExternal } from "@/lib/server/http";
 
 export interface OAuthSession {
@@ -81,7 +84,7 @@ export async function writeSessionCookie(
   store.set(name, encryptPayload(session), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
     path: "/",
     maxAge: 60 * 60 * 24 * 14, // 14 days
   });
@@ -104,7 +107,7 @@ export async function createOAuthState(
     {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: shouldUseSecureCookies(),
       path: "/",
       maxAge: 60 * 10, // 10 minutes
     }

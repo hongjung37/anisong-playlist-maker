@@ -133,6 +133,20 @@ export class JsonFileRepository<T> implements DocumentRepository<T> {
     }
   }
 
+  async assertWritable(): Promise<void> {
+    // 읽기 전용 파일 시스템이나 가득 찬 디스크는 실제로 써 봐야 드러난다.
+    const probe = this.options.resolvePath(
+      `write-probe-${crypto.randomBytes(4).toString("hex")}`
+    );
+    const tmpPath = `${probe}.tmp`;
+    await fs.mkdir(path.dirname(tmpPath), { recursive: true });
+    try {
+      await fs.writeFile(tmpPath, "ok", "utf8");
+    } finally {
+      await withTransientRetry(() => fs.unlink(tmpPath)).catch(() => undefined);
+    }
+  }
+
   private enqueue<R>(filePath: string, fn: () => Promise<R>): Promise<R> {
     const prev = this.chains.get(filePath) ?? Promise.resolve();
     const next = prev.then(fn, fn);

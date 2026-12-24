@@ -43,4 +43,6 @@ export class MemoryRepository<T> implements DocumentRepository<T> {
   async listKeys(): Promise<string[]> {
     return Array.from(this.documents.keys());
   }
+
+  async assertWritable(): Promise<void> {}
 }

@@ -25,6 +25,8 @@ export interface DocumentRepository<T> {
   /** 문서가 있어서 지웠으면 true. */
   delete(key: string): Promise<boolean>;
   listKeys(): Promise<string[]>;
+  /** 지금 쓸 수 있는지 문서를 남기지 않고 확인한다. 쓸 수 없으면 던진다. */
+  assertWritable(): Promise<void>;
 }
 
 export interface WatchedAnimeDocument {

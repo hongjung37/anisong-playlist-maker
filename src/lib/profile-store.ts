@@ -8,7 +8,6 @@ import { isPublicDeployment } from "@/lib/server/deployment";
 import { resolveVisitorKey } from "@/lib/server/visitor";
 import { getRepositories, sanitizeStorageKey } from "@/lib/storage";
 import type {
-  CustomPreset,
   GeneratedPlaylist,
   KnownTrackItem,
   PlaylistGenerateRequest,
@@ -103,12 +102,7 @@ export async function saveUserTasteProfile(
   tasteProfile: TasteProfile | null,
   accountKey?: string
 ): Promise<StoredUserData> {
-  return mutateUserData(accountKey, (current) => {
-    return {
-      ...current,
-      tasteProfile,
-    };
-  });
+  return saveUserState({ tasteProfile }, accountKey);
 }
 
 export const MAX_UNPINNED_HISTORY = 50;
@@ -212,15 +206,34 @@ export async function restoreUserPlaylistHistoryEntry(
   });
 }
 
-export async function saveUserCustomPresets(
-  customPresets: CustomPreset[],
+export type UserStatePatch = Partial<
+  Pick<
+    StoredUserData,
+    "tasteProfile" | "lastPlaylist" | "customPresets" | "anilistUsername"
+  >
+>;
+
+/** 넘어온 필드만 한 번의 쓰기로 바꾼다. 일부만 저장되는 상태가 생기지 않는다. */
+export async function saveUserState(
+  patch: UserStatePatch,
   accountKey?: string
 ): Promise<StoredUserData> {
   return mutateUserData(accountKey, (current) => {
-    return {
-      ...current,
-      customPresets: customPresets.slice(0, 15),
-    };
+    const next = { ...current };
+    if (patch.tasteProfile !== undefined) {
+      next.tasteProfile = patch.tasteProfile;
+    }
+    if (patch.lastPlaylist !== undefined) {
+      next.lastPlaylist = patch.lastPlaylist;
+    }
+    if (patch.customPresets !== undefined) {
+      next.customPresets = patch.customPresets.slice(0, 15);
+    }
+    if (patch.anilistUsername !== undefined) {
+      next.anilistUsername = patch.anilistUsername?.trim() || null;
+    }
+    const changed = Object.values(patch).some((value) => value !== undefined);
+    return changed ? next : null;
   });
 }
 
@@ -246,12 +259,7 @@ export async function saveUserAniListUsername(
   anilistUsername: string | null,
   accountKey?: string
 ): Promise<StoredUserData> {
-  return mutateUserData(accountKey, (current) => {
-    return {
-      ...current,
-      anilistUsername: anilistUsername?.trim() ? anilistUsername.trim() : null,
-    };
-  });
+  return saveUserState({ anilistUsername }, accountKey);
 }
 
 function normalizeKnownTitle(raw: string): string {

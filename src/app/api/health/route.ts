@@ -7,8 +7,9 @@ export async function GET() {
   await connection();
   let storage: "ok" | "error" = "ok";
   try {
-    await getRepositories().shares.update("health-check", () => null);
-    await getRepositories().users.listKeys();
+    const { users, shares } = getRepositories();
+    await Promise.all([users.assertWritable(), shares.assertWritable()]);
+    await users.listKeys();
   } catch (err) {
     console.error("[GET /api/health] storage:", err);
     storage = "error";

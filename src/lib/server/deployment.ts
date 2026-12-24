@@ -33,6 +33,19 @@ export function isPublicDeployment(): boolean {
   return getDeploymentMode() === "public";
 }
 
+/**
+ * Secure 쿠키는 HTTPS가 아닌 주소에서 저장되지 않아, 사설 IP로 띄운 서버에서는
+ * 접속할 때마다 새 방문자가 된다. 주소를 http로 명시한 경우에만 끈다.
+ * 공개 서버에 localhost 주소가 그대로 남은 것은 설정 실수로 보고 켜 둔다.
+ */
+export function shouldUseSecureCookies(): boolean {
+  if (process.env.NODE_ENV !== "production") return false;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() ?? "";
+  if (/^https:/i.test(appUrl)) return true;
+  if (!isPublicDeployment()) return false;
+  return !/^http:/i.test(appUrl) || isLoopbackUrl(appUrl);
+}
+
 const PLACEHOLDER_SECRET = "replace-with-a-random-32-char-secret";
 
 export function hasStrongCookieSecret(): boolean {

@@ -1,7 +1,11 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decryptPayload, encryptPayload } from "@/lib/oauth";
-import { canIssueSessions, getDeploymentMode } from "@/lib/server/deployment";
+import {
+  canIssueSessions,
+  getDeploymentMode,
+  shouldUseSecureCookies,
+} from "@/lib/server/deployment";
 import { apiErrorResponse, PublicError } from "@/lib/server/errors";
 import {
   enforceRateLimit,
@@ -45,6 +49,20 @@ describe("deployment mode", () => {
     expect(canIssueSessions()).toBe(false);
     vi.stubEnv("AUTH_COOKIE_SECRET", "x".repeat(40));
     expect(canIssueSessions()).toBe(true);
+  });
+
+  it.each([
+    ["", "", false],
+    ["http://localhost:3000", "", false],
+    ["http://192.168.0.10:3000", "", false],
+    ["https://anitune.example", "", true],
+    ["", "public", true],
+    ["http://localhost:3000", "public", true],
+  ])("decides Secure cookies for %j in mode %j", (appUrl, mode, expected) => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", appUrl);
+    vi.stubEnv("ANITUNE_MODE", mode);
+    expect(shouldUseSecureCookies()).toBe(expected);
   });
 
   it("keeps watched-anime lists apart for public visitors", async () => {

@@ -26,6 +26,7 @@ import { TrackCoverGrid } from "@/components/TrackCoverGrid";
 import { TrackRow } from "@/components/TrackRow";
 import type { ToastState } from "@/components/UndoToast";
 import { GenerationProgress } from "@/components/GenerationProgress";
+import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
 import { SetlistArcChart } from "@/components/SetlistArcChart";
 import {
   arrangeByArc,
@@ -737,8 +738,7 @@ function SetlistEditor({
               )}
             </div>
 
-            <textarea
-              rows={1}
+            <AutoGrowTextarea
               value={playlist.title}
               maxLength={150}
               onChange={(e) =>
@@ -754,10 +754,9 @@ function SetlistEditor({
                 }
               }}
               aria-label="플레이리스트 제목"
-              className="field-sizing-content block w-full resize-none overflow-hidden rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-ink transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[32px]"
+              className="rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-ink transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[32px]"
             />
-            <textarea
-              rows={1}
+            <AutoGrowTextarea
               value={playlist.description}
               maxLength={2000}
               onChange={(e) =>
@@ -767,7 +766,7 @@ function SetlistEditor({
                 })
               }
               aria-label="플레이리스트 설명"
-              className="mt-1 field-sizing-content block w-full max-w-[80ch] resize-none overflow-hidden rounded-[2px] border border-transparent bg-transparent py-0.5 text-[13px] leading-relaxed text-muted transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
+              className="mt-1 max-w-[80ch] rounded-[2px] border border-transparent bg-transparent py-0.5 text-[13px] leading-relaxed text-muted transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
             />
             <p className="mt-3 max-w-[74ch] border-l-2 border-hairline-strong pl-3 text-xs leading-relaxed text-ink-soft">
               {playlist.curatorSummary}

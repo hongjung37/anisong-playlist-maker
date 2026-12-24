@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import { shouldUseSecureCookies } from "@/lib/server/deployment";
 
 const VISITOR_COOKIE = "anitune_visitor";
 const VISITOR_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -19,7 +20,7 @@ export async function resolveVisitorKey(): Promise<string> {
   store.set(VISITOR_COOKIE, id, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
     path: "/",
     maxAge: ONE_YEAR_SEC,
   });

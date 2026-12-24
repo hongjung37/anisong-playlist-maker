@@ -16,9 +16,8 @@ import {
   removeUserPlaylistHistoryEntry,
   resolveUserAccountKey,
   restoreUserPlaylistHistoryEntry,
-  saveUserAniListUsername,
-  saveUserCustomPresets,
   saveUserLastPlaylist,
+  saveUserState,
   saveUserTasteProfile,
   toggleUserPlaylistHistoryPin,
 } from "@/lib/profile-store";
@@ -77,36 +76,7 @@ export async function PUT(request: NextRequest) {
     }
 
     const accountKey = await resolveUserAccountKey();
-    let updated = await readUserData(accountKey);
-
-    if (parsed.data.tasteProfile !== undefined) {
-      updated = await saveUserTasteProfile(
-        parsed.data.tasteProfile,
-        accountKey
-      );
-    }
-
-    if (parsed.data.lastPlaylist !== undefined) {
-      updated = await saveUserLastPlaylist(parsed.data.lastPlaylist, {
-        appendHistory: false,
-        accountKey,
-      });
-    }
-
-    if (parsed.data.customPresets !== undefined) {
-      updated = await saveUserCustomPresets(
-        parsed.data.customPresets,
-        accountKey
-      );
-    }
-
-    if (parsed.data.anilistUsername !== undefined) {
-      updated = await saveUserAniListUsername(
-        parsed.data.anilistUsername,
-        accountKey
-      );
-    }
-
+    const updated = await saveUserState(parsed.data, accountKey);
     return NextResponse.json(updated);
   } catch (err) {
     return apiErrorResponse(

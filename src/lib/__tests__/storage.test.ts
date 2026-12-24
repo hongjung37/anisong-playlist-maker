@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as healthCheck } from "@/app/api/health/route";
 import { getRepositories } from "@/lib/storage";
 import {
   JsonFileRepository,
@@ -9,6 +10,11 @@ import {
 } from "@/lib/storage/json-file-repository";
 import { MemoryRepository } from "@/lib/storage/memory-repository";
 import type { DocumentRepository } from "@/lib/storage/types";
+
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  connection: async () => undefined,
+}));
 
 interface Counter {
   count: number;
@@ -51,6 +57,12 @@ describe.each(implementations)(
       expect(await repo.delete("a")).toBe(true);
       expect(await repo.delete("a")).toBe(false);
       expect(await repo.get("a")).toBeNull();
+    });
+
+    it("probes writability without leaving a document", async () => {
+      const repo = create();
+      await repo.assertWritable();
+      expect(await repo.listKeys()).toEqual([]);
     });
 
     it("does not lose concurrent updates to one key", async () => {
@@ -143,5 +155,28 @@ describe("getRepositories", () => {
   it("rejects an unknown driver by name", () => {
     vi.stubEnv("ANITUNE_STORAGE", "redis");
     expect(() => getRepositories()).toThrow(/redis/);
+  });
+});
+
+describe("read-only storage", () => {
+  it("is reported even though nothing needs saving", async () => {
+    const repo = fileRepository();
+    const readOnly = Object.assign(new Error("read-only"), { code: "EROFS" });
+    vi.spyOn(fs, "writeFile").mockRejectedValue(readOnly);
+    await expect(repo.update("a", () => null)).resolves.toBeNull();
+    await expect(repo.assertWritable()).rejects.toThrow("read-only");
+  });
+
+  it("turns the health check red", async () => {
+    vi.stubEnv("ANITUNE_DATA_DIR", dir);
+    expect((await healthCheck()).status).toBe(200);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(fs, "writeFile").mockRejectedValue(new Error("read-only"));
+    const response = await healthCheck();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      storage: "error",
+    });
   });
 });

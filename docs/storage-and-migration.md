@@ -9,7 +9,7 @@ profile-store ─┐
 watched-anime ─┤
 youtube-cache ─┼─ DocumentRepository<T> ─┬─ JsonFileRepository  (기본, .data/*.json)
 youtube-quota ─┤   get / update /         └─ MemoryRepository    (ANITUNE_STORAGE=memory)
-share ─────────┘   delete / listKeys
+share ─────────┘   delete / listKeys / assertWritable
 ```
 
 | 저장소 | 키 | 파일 |

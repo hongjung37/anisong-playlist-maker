@@ -9,6 +9,7 @@ import {
   removeUserPlaylistHistoryEntry,
   restoreUserPlaylistHistoryEntry,
   saveUserLastPlaylist,
+  saveUserState,
   toggleUserPlaylistHistoryPin,
 } from "@/lib/profile-store";
 import type { GeneratedPlaylist } from "@/types/playlist";
@@ -60,6 +61,22 @@ describe("profile-store history pin, cap, restore & account hint", () => {
     }
   });
 
+  it("saves several fields with one write and leaves the rest alone", async () => {
+    const accountKey = "local_default";
+    await saveUserLastPlaylist(makePlaylist("Kept"), { accountKey });
+    const writes = vi.spyOn(fs, "writeFile");
+    const saved = await saveUserState(
+      { anilistUsername: "  jung  ", customPresets: [], tasteProfile: null },
+      accountKey
+    );
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(saved.anilistUsername).toBe("jung");
+    expect(saved.lastPlaylist?.title).toBe("Kept");
+
+    await saveUserState({}, accountKey);
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
   it("saves sourceRequest, pins entries, and never evicts pinned items past MAX_UNPINNED_HISTORY", async () => {
     const accountKey = "test_user";
 
@@ -81,7 +98,11 @@ describe("profile-store history pin, cap, restore & account hint", () => {
     const favId = initial.playlistHistory[0].id;
     expect(initial.playlistHistory[0].request?.seeds).toEqual(["Bocchi"]);
 
-    const pinnedState = await toggleUserPlaylistHistoryPin(favId, true, accountKey);
+    const pinnedState = await toggleUserPlaylistHistoryPin(
+      favId,
+      true,
+      accountKey
+    );
     expect(pinnedState.playlistHistory[0].pinned).toBe(true);
 
     for (let i = 0; i < MAX_UNPINNED_HISTORY + 5; i += 1) {
