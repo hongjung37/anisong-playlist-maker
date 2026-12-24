@@ -157,7 +157,10 @@ export async function saveUserLastPlaylist(
           : {}),
         playlist,
       };
-      nextHistory = capPlaylistHistory([entry, ...current.playlistHistory]);
+      nextHistory = capPlaylistHistory([
+        entry,
+        ...keepReplacedPlaylist(current, playlist),
+      ]);
     }
 
     return {
@@ -218,7 +221,10 @@ export type UserStatePatch = Partial<
     StoredUserData,
     "tasteProfile" | "lastPlaylist" | "customPresets" | "anilistUsername"
   >
->;
+> & {
+  /** 고친 것이 아니라 다른 셋리를 연 것이다. 보던 셋리의 수정본을 남긴다. */
+  opensAnotherPlaylist?: boolean;
+};
 
 /** 넘어온 필드만 한 번의 쓰기로 바꾼다. 일부만 저장되는 상태가 생기지 않는다. */
 export async function saveUserState(
@@ -231,6 +237,11 @@ export async function saveUserState(
       next.tasteProfile = patch.tasteProfile;
     }
     if (patch.lastPlaylist !== undefined) {
+      if (patch.opensAnotherPlaylist && patch.lastPlaylist) {
+        next.playlistHistory = capPlaylistHistory(
+          keepReplacedPlaylist(current, patch.lastPlaylist)
+        );
+      }
       next.lastPlaylist = patch.lastPlaylist;
     }
     if (patch.customPresets !== undefined) {
@@ -300,6 +311,18 @@ export async function removeUserShare(
   });
 }
 
+/**
+ * 사람이 고친 부분만 비교한다. 재생하면서 찾은 영상까지 따지면 듣기만 한 셋리도
+ * 보관함에 한 번 더 들어간다.
+ */
+function describeEdits(playlist: GeneratedPlaylist): string {
+  return JSON.stringify([
+    playlist.title,
+    playlist.description,
+    playlist.tracks.map((track) => track.id),
+  ]);
+}
+
 /** 고치던 셋리는 보관함의 원본과 다를 수 있다. 다르면 한 항목으로 남긴다. */
 function keepReplacedPlaylist(
   current: StoredUserData,
@@ -307,9 +330,9 @@ function keepReplacedPlaylist(
 ): PlaylistHistoryEntry[] {
   const { lastPlaylist, playlistHistory, updatedAt } = current;
   if (!lastPlaylist || lastPlaylist.tracks.length === 0) return playlistHistory;
-  const saved = JSON.stringify(lastPlaylist);
+  const saved = describeEdits(lastPlaylist);
   const alreadyKept = [replacement, ...playlistHistory.map((e) => e.playlist)];
-  if (alreadyKept.some((playlist) => JSON.stringify(playlist) === saved)) {
+  if (alreadyKept.some((playlist) => describeEdits(playlist) === saved)) {
     return playlistHistory;
   }
   return [

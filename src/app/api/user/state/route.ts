@@ -27,6 +27,7 @@ const PutStateSchema = z.object({
   lastPlaylist: GeneratedPlaylistSchema.nullable().optional(),
   customPresets: z.array(CustomPresetSchema).max(30).optional(),
   anilistUsername: z.string().max(50).nullable().optional(),
+  opensAnotherPlaylist: z.boolean().optional(),
 });
 
 const PatchStateSchema = z.discriminatedUnion("action", [

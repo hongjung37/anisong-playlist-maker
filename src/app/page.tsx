@@ -132,9 +132,10 @@ export default function HomePage() {
   const [saveFailed, setSaveFailed] = useState(false);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 서버가 아직 받았다고 답하지 않은 셋리 */
-  const unsavedRef = useRef<{ playlist: GeneratedPlaylist | null } | null>(
-    null
-  );
+  const unsavedRef = useRef<{
+    playlist: GeneratedPlaylist | null;
+    opensAnotherPlaylist?: boolean;
+  } | null>(null);
   const builderRef = useRef<PlaylistBuilderHandle | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<PlaylistPlayerHandle | null>(null);
@@ -149,7 +150,10 @@ export default function HomePage() {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     const unsaved = unsavedRef.current;
     if (!unsaved) return;
-    const body = JSON.stringify({ lastPlaylist: unsaved.playlist });
+    const body = JSON.stringify({
+      lastPlaylist: unsaved.playlist,
+      opensAnotherPlaylist: unsaved.opensAnotherPlaylist,
+    });
     try {
       const res = await fetch("/api/user/state", {
         method: "PUT",
@@ -160,6 +164,11 @@ export default function HomePage() {
           options?.leaving && new Blob([body]).size < KEEPALIVE_MAX_BYTES,
       });
       if (res.ok && unsavedRef.current === unsaved) unsavedRef.current = null;
+      if (res.ok && unsaved.opensAnotherPlaylist && !options?.leaving) {
+        const { playlistHistory: history } =
+          (await res.json()) as StoredUserData;
+        setPlaylistHistory(history);
+      }
       setSaveFailed(!res.ok);
     } catch {
       setSaveFailed(true);
@@ -380,7 +389,7 @@ export default function HomePage() {
   };
 
   const syncPlaylistToServer = (next: GeneratedPlaylist | null) => {
-    unsavedRef.current = { playlist: next };
+    unsavedRef.current = { ...unsavedRef.current, playlist: next };
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => void saveNow(), 350);
   };
@@ -420,20 +429,25 @@ export default function HomePage() {
     return true;
   };
 
-  const openHistoryPlaylist = (next: GeneratedPlaylist) => {
-    setQueueMatchesViewed(isSameSetlist(next, playingPlaylistSnapshot));
+  /** 이미 있는 다른 셋리를 연다. 보던 셋리의 마지막 수정부터 저장한다. */
+  const openPlaylist = (next: GeneratedPlaylist) => {
+    const previousSaved = saveNow();
     startNewEditor();
     setPlaylist(next);
+    unsavedRef.current = { playlist: next, opensAnotherPlaylist: true };
+    void previousSaved.then(() => saveNow());
+  };
+
+  const openHistoryPlaylist = (next: GeneratedPlaylist) => {
+    setQueueMatchesViewed(isSameSetlist(next, playingPlaylistSnapshot));
+    openPlaylist(next);
     setActiveView("setlist");
-    syncPlaylistToServer(next);
   };
 
   const handleReturnToPlayingSetlist = () => {
     if (playingPlaylistSnapshot && !queueMatchesViewed) {
-      startNewEditor();
-      setPlaylist(playingPlaylistSnapshot);
+      openPlaylist(playingPlaylistSnapshot);
       setQueueMatchesViewed(true);
-      syncPlaylistToServer(playingPlaylistSnapshot);
     }
     setActiveView("setlist");
   };

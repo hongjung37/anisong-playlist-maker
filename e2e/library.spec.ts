@@ -73,6 +73,39 @@ test("보관함에서 예전 셋리를 찾아 열고, 고정하고, 지웠다 �
   await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(first.title);
 });
 
+test("고친 셋리는 새 셋리를 만들거나 다른 셋리를 열어도 보관함에 남는다", async ({
+  page,
+}) => {
+  await createSetlist(page);
+  const original = await titleValue(page);
+  await page.getByLabel("플레이리스트 제목").fill("시험 셋리 고친 판");
+  await createAnother(page);
+
+  // 원본과 고친 판이 둘 다 있고, 고치지 않은 새 셋리는 한 번만 있다.
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(3);
+  await waitForSave(page, () =>
+    historyItems(page).getByText("시험 셋리 고친 판").click()
+  );
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(
+    "시험 셋리 고친 판"
+  );
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(3);
+
+  // 저장을 기다리지 않고 곧바로 다른 셋리를 열어도 남는다.
+  await page.getByRole("button", { name: "셋리", exact: true }).click();
+  await page.getByLabel("플레이리스트 제목").fill("시험 셋리 다시 고침");
+  await openArchive(page);
+  await historyItems(page).getByText(original).click();
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(4);
+  await page.reload();
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(original);
+  await openArchive(page);
+  await expect(historyItems(page)).toHaveCount(4);
+});
+
 test("교체를 기다리다 다른 셋리를 열면, 늦게 온 곡이 섞이지 않는다", async ({
   page,
 }) => {
