@@ -5,6 +5,7 @@ import { searchYouTubeTrack, YouTubeApiError } from "@/lib/youtube";
 import {
   lookupCachedYouTubeMatch,
   saveCachedYouTubeBatch,
+  saveCachedYouTubeMatch,
 } from "@/lib/youtube-cache";
 import { recordYouTubeCacheHit } from "@/lib/youtube-quota";
 
@@ -40,6 +41,61 @@ const ResolveSchema = z.object({
     .max(5),
   excludeVideoIds: z.array(z.string()).optional().default([]),
 });
+
+const ConfirmSchema = z.object({
+  track: z.object({
+    title: z.string().min(1),
+    titleRomaji: z.string().optional().default(""),
+    artist: z.string().min(1),
+    artistRomaji: z.string().optional().default(""),
+  }),
+  videoId: z.string().regex(/^[a-zA-Z0-9_-]{6,20}$/),
+  candidateVideoIds: z.array(z.string()).optional().default([]),
+});
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const parsed = ConfirmSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "영상 확정 요청 형식이 올바르지 않습니다." },
+        { status: 400 }
+      );
+    }
+
+    const { track, videoId, candidateVideoIds } = parsed.data;
+    const existing = await lookupCachedYouTubeMatch(track);
+    const mergedCandidates = Array.from(
+      new Set([
+        videoId,
+        ...candidateVideoIds,
+        ...(existing?.candidateVideoIds ?? []),
+      ])
+    )
+      .filter(Boolean)
+      .slice(0, 8);
+
+    await saveCachedYouTubeMatch(track, {
+      videoId,
+      candidateVideoIds: mergedCandidates,
+      title: existing?.title || track.title,
+    });
+
+    return NextResponse.json({
+      youtubeVideoId: videoId,
+      youtubeCandidateIds: mergedCandidates,
+      youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+      youtubeMusicUrl: `https://music.youtube.com/watch?v=${videoId}`,
+    });
+  } catch (err) {
+    console.error("[PATCH /api/youtube/resolve] Error:", err);
+    return NextResponse.json(
+      { error: "영상 확정을 저장하는 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
