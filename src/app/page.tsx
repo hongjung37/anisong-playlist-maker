@@ -9,6 +9,7 @@ import {
 } from "@/components/PlaylistBuilder";
 import {
   PlaylistPlayer,
+  type PlayerViewMode,
   type PlaylistPlayerHandle,
 } from "@/components/PlaylistPlayer";
 import { PlaylistWorkspace } from "@/components/PlaylistWorkspace";
@@ -85,6 +86,28 @@ export default function HomePage() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [repeatAll, setRepeatAll] = useState(false);
   const [queueMatchesViewed, setQueueMatchesViewed] = useState(false);
+  const [playerViewMode, setPlayerViewMode] = useState<PlayerViewMode>("full");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("anitune_player_mode");
+      if (saved === "full" || saved === "mini" || saved === "panel") {
+        // Defer via queueMicrotask to satisfy react-hooks/set-state-in-effect
+        queueMicrotask(() => setPlayerViewMode(saved));
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const handleChangePlayerViewMode = (mode: PlayerViewMode) => {
+    setPlayerViewMode(mode);
+    try {
+      window.localStorage.setItem("anitune_player_mode", mode);
+    } catch {
+      // Ignore
+    }
+  };
 
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const builderRef = useRef<PlaylistBuilderHandle | null>(null);
@@ -735,8 +758,12 @@ export default function HomePage() {
 
       {/* Main Content */}
       <main
-        className={`mx-auto max-w-[1280px] px-5 py-6 sm:px-7 sm:py-8 ${
-          effectiveActiveTrackId ? "pb-28" : ""
+        className={`mx-auto px-5 py-6 sm:px-7 sm:py-8 ${
+          effectiveActiveTrackId && playerViewMode === "panel"
+            ? "max-w-[1440px] pb-28 xl:pr-[348px]"
+            : effectiveActiveTrackId
+              ? "max-w-[1280px] pb-28"
+              : "max-w-[1280px]"
         }`}
       >
         {banner && (
@@ -791,6 +818,8 @@ export default function HomePage() {
             isPlaying={isPlaying}
             repeatAll={repeatAll}
             canResolveYouTube={canResolveYouTube}
+            viewMode={playerViewMode}
+            onChangeViewMode={handleChangePlayerViewMode}
             forceDocked={
               activeView !== "setlist" || !queueMatchesViewed
             }
