@@ -77,6 +77,13 @@ test("고친 셋리는 새 셋리를 만들거나 다른 셋리를 열어도 보
   page,
 }) => {
   await createSetlist(page);
+  // 연결이 느려 저장이 늦게 닿아도 순서가 뒤바뀌지 않아야 한다.
+  await page.route("**/api/user/state", async (route) => {
+    if (route.request().method() === "PUT") {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    await route.continue();
+  });
   const original = await titleValue(page);
   await page.getByLabel("플레이리스트 제목").fill("시험 셋리 고친 판");
   await createAnother(page);
@@ -98,6 +105,8 @@ test("고친 셋리는 새 셋리를 만들거나 다른 셋리를 열어도 보
   await page.getByLabel("플레이리스트 제목").fill("시험 셋리 다시 고침");
   await openArchive(page);
   await historyItems(page).getByText(original).click();
+  // 고친 내용을 저장한 다음에 넘어간다.
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(original);
   await openArchive(page);
   await expect(historyItems(page)).toHaveCount(4);
   await page.reload();
@@ -139,7 +148,8 @@ test("저장이 안 될 때는 다른 셋리로 넘어가지 않아 고친 내�
   await expect(toast(page)).toContainText("다른 셋리를 열지 않았습니다");
 
   await page.unroute("**/api/user/state");
-  await waitForSave(page, () => historyItems(page).getByText(first).click());
+  await historyItems(page).getByText(first).click();
+  await expect(page.getByLabel("플레이리스트 제목")).toHaveValue(first);
   await openArchive(page);
   await expect(historyItems(page)).toHaveCount(3);
 });

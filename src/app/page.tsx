@@ -654,8 +654,6 @@ export default function HomePage() {
     }
     generatingRef.current = true;
     stateRequestRef.current += 1;
-    // 기다리던 저장이 새 셋리를 나중에 덮어쓰지 않도록 먼저 보낸다.
-    void saveNow();
     startNewEditor();
     setStateStatus("ready");
     setLoading(true);
@@ -668,6 +666,12 @@ export default function HomePage() {
     setBanner(null);
 
     try {
+      // 저장이 생성보다 늦게 닿으면 고친 셋리가 보관함에 남지 않고 새 셋리를 덮는다.
+      if (!(await saveNow())) {
+        throw new Error(
+          "고친 내용을 저장하지 못해 새 셋리를 만들지 않았습니다. 연결을 확인하고 다시 시도해 주세요."
+        );
+      }
       const res = await fetch("/api/playlist/generate", {
         method: "POST",
         headers: {
