@@ -195,7 +195,7 @@ export function MoodTournamentModal({
 
           <div className="flex items-center gap-1.5">
             {canUseWatched && (
-              <div className="flex rounded-[2px] border border-hairline p-0.5 text-[11px]">
+              <div className="flex rounded-[2px] border border-hairline p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => resetBracket("watched")}
@@ -224,7 +224,7 @@ export function MoodTournamentModal({
             <button
               type="button"
               onClick={() => resetBracket(sourceMode)}
-              className="inline-flex items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-[11px] font-medium text-muted hover:border-ink hover:text-ink"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-xs font-medium text-muted hover:border-ink hover:text-ink"
               title="대진표 다시 섞기"
             >
               <Shuffle className="h-3 w-3" />
@@ -244,7 +244,7 @@ export function MoodTournamentModal({
 
         {/* Progress Bar */}
         <div className="border-b border-hairline px-5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11px]">
+          <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="font-semibold text-ink">
               {finalResult ? "토너먼트 우승 결정" : roundLabel}
             </span>
@@ -280,10 +280,10 @@ export function MoodTournamentModal({
                   >
                     <div>
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="rounded bg-sheet px-2 py-0.5 text-[10px] font-semibold text-obi-ink">
+                        <span className="rounded bg-sheet px-2 py-0.5 text-[11px] font-semibold text-obi-ink">
                           {contender.badge}
                         </span>
-                        <span className="text-[10px] font-bold text-muted group-hover:text-cobalt-ink">
+                        <span className="text-[11px] font-bold text-muted group-hover:text-cobalt-ink">
                           {idx === 0 ? "← 1번 선택" : "2번 선택 →"}
                         </span>
                       </div>
@@ -303,7 +303,7 @@ export function MoodTournamentModal({
                       {contender.moods.map((m) => (
                         <span
                           key={m}
-                          className="rounded border border-hairline bg-sheet px-1.5 py-0.5 text-[10px] text-ink-soft"
+                          className="rounded border border-hairline bg-sheet px-1.5 py-0.5 text-[11px] text-ink-soft"
                         >
                           {m}
                         </span>
@@ -311,7 +311,7 @@ export function MoodTournamentModal({
                       {contender.genres.map((g) => (
                         <span
                           key={g}
-                          className="rounded bg-cobalt-soft px-1.5 py-0.5 text-[10px] font-medium text-cobalt-ink"
+                          className="rounded bg-cobalt-soft px-1.5 py-0.5 text-[11px] font-medium text-cobalt-ink"
                         >
                           {g}
                         </span>
@@ -325,7 +325,7 @@ export function MoodTournamentModal({
             <div className="space-y-4">
               {/* Podium */}
               <div className="rounded-[2px] border border-accent-border bg-accent-soft p-4 text-center">
-                <div className="text-[11px] font-semibold tracking-[0.04em] text-muted">
+                <div className="text-xs font-semibold tracking-[0.04em] text-muted">
                   우승
                 </div>
                 <h3 className="mt-1 text-2xl font-bold tracking-[-0.02em] text-ink">
@@ -335,7 +335,7 @@ export function MoodTournamentModal({
                   {finalResult.champion.subtitle} · {finalResult.champion.badge}
                 </p>
 
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-hairline pt-2.5 text-[11px] text-ink-soft">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-hairline pt-2.5 text-xs text-ink-soft">
                   <span>
                     🥈 준우승: <strong>{finalResult.runnerUp.title}</strong>
                   </span>
@@ -355,7 +355,7 @@ export function MoodTournamentModal({
                 <div className="mb-2 font-semibold text-ink">
                   자동 조합된 선곡 조건
                 </div>
-                <div className="space-y-1.5 text-[11px]">
+                <div className="space-y-1.5 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="w-10 shrink-0 font-semibold text-muted">
                       시드

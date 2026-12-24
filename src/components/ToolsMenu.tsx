@@ -23,6 +23,13 @@ export function ToolsMenu({
   onOpenShortcuts,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
+  const isPublicSite = authStatus?.deploymentMode === "public";
+  const hasAccounts = Boolean(
+    authStatus?.youtubeConfigured ||
+    authStatus?.spotifyConfigured ||
+    authStatus?.youtubeConnected ||
+    authStatus?.spotifyConnected
+  );
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -48,17 +55,21 @@ export function ToolsMenu({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center gap-1 rounded-[2px] border border-hairline-strong bg-transparent px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-ink hover:bg-accent-soft"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-[2px] border border-hairline-strong bg-transparent px-2.5 text-[13px] font-medium text-ink transition hover:border-ink hover:bg-accent-soft"
       >
         <span>도구</span>
         <ChevronDown className="h-3 w-3 opacity-70" />
       </button>
 
       {open && (
-        <div className="ed-fade-in absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-[2px] border border-hairline bg-sheet py-1.5 shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
-          <div className="px-4 py-1.5 text-[10px] font-semibold tracking-[0.04em] text-subtle">
-            계정 연결
-          </div>
+        <div className="ed-fade-in absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-[2px] border border-hairline bg-sheet py-1.5 shadow-[var(--shadow-pop)]">
+          {hasAccounts && (
+            <div className="px-4 py-1.5 text-[11px] font-semibold tracking-[0.04em] text-subtle">
+              계정 연결
+            </div>
+          )}
 
           {authStatus?.youtubeConnected ? (
             <div className="flex items-center justify-between gap-2 px-4 py-2 text-xs text-ink-soft">
@@ -74,7 +85,7 @@ export function ToolsMenu({
                   setOpen(false);
                   onLogout("youtube");
                 }}
-                className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted hover:text-neg"
+                className="inline-flex shrink-0 items-center gap-1 text-xs text-muted hover:text-neg"
               >
                 <LogOut className="h-3 w-3" /> 해제
               </button>
@@ -86,7 +97,7 @@ export function ToolsMenu({
               className="flex items-center justify-between px-4 py-2 text-xs font-medium text-ink-soft transition hover:bg-accent-soft hover:text-ink"
             >
               <span>YouTube 계정 연결</span>
-              <span className="text-[10px] text-subtle">Google</span>
+              <span className="text-[11px] text-subtle">Google</span>
             </a>
           ) : null}
 
@@ -104,7 +115,7 @@ export function ToolsMenu({
                   setOpen(false);
                   onLogout("spotify");
                 }}
-                className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted hover:text-neg"
+                className="inline-flex shrink-0 items-center gap-1 text-xs text-muted hover:text-neg"
               >
                 <LogOut className="h-3 w-3" /> 해제
               </button>
@@ -116,13 +127,13 @@ export function ToolsMenu({
               className="flex items-center justify-between px-4 py-2 text-xs font-medium text-ink-soft transition hover:bg-accent-soft hover:text-ink"
             >
               <span>Spotify 계정 연결</span>
-              <span className="text-[10px] text-subtle">OAuth</span>
+              <span className="text-[11px] text-subtle">OAuth</span>
             </a>
           ) : null}
 
-          {youtubeQuota && (
+          {youtubeQuota && !isPublicSite && (
             <>
-              <div className="my-1 h-px bg-hairline" />
+              {hasAccounts && <div className="my-1 h-px bg-hairline" />}
               <YouTubeQuotaBadge
                 quota={youtubeQuota}
                 onUpdateQuota={onUpdateQuota}
@@ -143,9 +154,8 @@ export function ToolsMenu({
           >
             <span className="inline-flex items-center gap-2">
               <KeyRound className="h-3.5 w-3.5 text-muted" />
-              연동 및 API 키 설정
+              {isPublicSite ? "계정 연결" : "연동 및 API 키 설정"}
             </span>
-            <span className="text-[10px] text-subtle">Setup</span>
           </button>
 
           <button
@@ -160,7 +170,7 @@ export function ToolsMenu({
               <Keyboard className="h-3.5 w-3.5 text-muted" />
               단축키 안내
             </span>
-            <span className="text-[10px] text-subtle">?</span>
+            <span className="text-[11px] text-subtle">?</span>
           </button>
         </div>
       )}

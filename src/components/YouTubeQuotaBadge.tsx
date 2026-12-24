@@ -82,10 +82,10 @@ export function YouTubeQuotaBadge({
     <div className="space-y-2.5 text-xs text-ink-soft">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="text-[11px] font-semibold text-ink">
+          <div className="text-xs font-semibold text-ink">
             YouTube API v3 잔여 쿼터 (추정)
           </div>
-          <div className="text-[10px] text-subtle">
+          <div className="text-[11px] text-subtle">
             {quota.nextResetKstLabel}
           </div>
         </div>
@@ -103,7 +103,7 @@ export function YouTubeQuotaBadge({
       </div>
 
       <div className="flex items-baseline justify-between">
-        <span className="text-[11px] text-muted">남은 유닛</span>
+        <span className="text-xs text-muted">남은 유닛</span>
         <span
           className={`text-xs font-bold tabular-nums ${
             isEmpty ? "text-neg" : isLow ? "text-warn" : "text-ink"
@@ -123,7 +123,7 @@ export function YouTubeQuotaBadge({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-hairline pt-2 text-[10px] tabular-nums text-muted">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-hairline pt-2 text-[11px] tabular-nums text-muted">
         <div className="flex justify-between">
           <span>검색 (100u)</span>
           <span className="font-semibold text-ink">{quota.searchCalls}회</span>
@@ -153,12 +153,12 @@ export function YouTubeQuotaBadge({
           value={manualInput}
           onChange={(e) => setManualInput(e.target.value)}
           placeholder="남은 유닛 수동 보정"
-          className="w-full rounded-[2px] border border-hairline bg-paper px-2 py-1 text-[11px] text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
+          className="w-full rounded-[2px] border border-hairline bg-paper px-2 py-1 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
         />
         <button
           type="submit"
           disabled={saving || manualInput === ""}
-          className="shrink-0 rounded-[2px] border border-hairline-strong px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-accent-soft disabled:opacity-40"
+          className="shrink-0 rounded-[2px] border border-hairline-strong px-2 py-1 text-xs font-medium text-ink transition hover:border-ink hover:bg-accent-soft disabled:opacity-40"
         >
           반영
         </button>
@@ -188,13 +188,13 @@ export function YouTubeQuotaBadge({
         <span className="font-semibold">
           {quota.remainingUnits.toLocaleString()}
         </span>
-        <span className="text-[10px] text-subtle">
+        <span className="text-[11px] text-subtle">
           / {(quota.dailyLimit / 1000).toFixed(0)}k
         </span>
       </button>
 
       {open && (
-        <div className="ed-fade-in absolute right-0 top-full z-50 mt-2 w-72 rounded-[2px] border border-hairline bg-sheet p-3.5 shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+        <div className="ed-fade-in absolute right-0 top-full z-50 mt-2 w-72 rounded-[2px] border border-hairline bg-sheet p-3.5 shadow-[var(--shadow-pop)]">
           {panelBody}
         </div>
       )}

@@ -19,6 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { TrackDetail } from "@/components/TrackDetail";
 import {
   buildTrackSpinoffRequest,
   type TrackSpinoffMode,
@@ -35,7 +36,11 @@ const QUICK_REROLL_HINTS = [
 interface TrackRowProps {
   track: PlaylistTrack;
   idx: number;
-  totalCount: number;
+  tracks: PlaylistTrack[];
+  isSelected: boolean;
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+  onSelectConnected: (trackId: string) => void;
   isCurrent: boolean;
   isPlaying: boolean;
   playableOnWeb: boolean;
@@ -69,7 +74,11 @@ interface TrackRowProps {
 export function TrackRow({
   track,
   idx,
-  totalCount,
+  tracks,
+  isSelected,
+  isExpanded,
+  onToggleExpanded,
+  onSelectConnected,
   isCurrent,
   isPlaying,
   playableOnWeb,
@@ -105,21 +114,23 @@ export function TrackRow({
   return (
     <li
       id={`track-row-${track.id}`}
+      tabIndex={-1}
+      aria-current={isCurrent ? "true" : undefined}
       draggable={!isFiltered}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
-      className={`group transition ${
+      className={`group scroll-my-24 outline-none transition-colors ${
         isCurrent ? "bg-accent-soft" : "hover:bg-accent-soft/50"
-      } ${isDragTarget ? "border-t-2 border-t-ink" : ""} ${
+      } ${isSelected ? "shadow-[inset_2px_0_0_var(--ink)]" : ""} ${isDragTarget ? "border-t-2 border-t-ink" : ""} ${
         isDragging ? "opacity-50" : ""
       }`}
     >
       {showSectionHeader && (
-        <div className="bg-sheet-muted px-3 py-1.5 text-[10px] font-semibold tracking-[0.04em] text-subtle">
+        <h3 className="bg-sheet-muted px-3 py-2 text-[13px] font-semibold text-ink">
           {track.setlistSection}
-        </div>
+        </h3>
       )}
 
       <div className="flex items-start gap-3 px-2 py-4 sm:items-center sm:gap-4 sm:px-3">
@@ -138,7 +149,7 @@ export function TrackRow({
               isCurrent ? "font-bold text-ink" : "font-medium text-subtle"
             }`}
           >
-            {String(idx + 1).padStart(2, "0")}
+            {idx + 1}
           </span>
         </div>
 
@@ -159,32 +170,45 @@ export function TrackRow({
         )}
 
         {/* Main Track Typography */}
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-ink">
+        <button
+          type="button"
+          onClick={onToggleExpanded}
+          aria-expanded={isExpanded}
+          aria-controls={`track-detail-${track.id}`}
+          className="min-w-0 flex-1 cursor-pointer rounded-[2px] text-left"
+        >
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span
+              lang="ja"
+              className="text-[15px] font-semibold tracking-[-0.01em] text-ink"
+            >
               {track.title}
-            </h3>
+            </span>
             {track.titleRomaji && track.titleRomaji !== track.title && (
               <span className="hidden text-xs text-subtle md:inline">
                 {track.titleRomaji}
               </span>
             )}
-            <span className="text-xs text-muted">{track.artist}</span>
+            <span lang="ja" className="text-[13px] text-muted">
+              {track.artist}
+            </span>
             {track.inUserLibrary && (
               <span
-                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-pos"
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-pos"
                 title="내 아는 곡에 등록됨"
               >
                 <BookmarkCheck className="h-3 w-3" />
                 아는 곡
               </span>
             )}
-          </div>
+          </span>
 
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-            <span className="font-medium text-ink-soft">{track.animeTitle}</span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <span className="font-medium text-ink-soft">
+              {track.animeTitle}
+            </span>
             <span
-              className={`rounded-[2px] border px-1.5 py-px text-[10px] ${
+              className={`rounded-[2px] border px-1.5 py-px text-[11px] ${
                 track.themeType === "OP"
                   ? "border-accent-border bg-accent-soft font-semibold text-ink"
                   : "border-hairline text-muted"
@@ -193,15 +217,21 @@ export function TrackRow({
               {track.themeLabel}
             </span>
             {track.year && (
-              <span className="tabular-nums text-subtle">{track.year}</span>
+              <span className="hidden tabular-nums text-subtle sm:inline">
+                {track.year}
+              </span>
             )}
-            <span className="hidden text-subtle sm:inline">{track.bpmVibe}</span>
-          </div>
+            <span className="hidden text-subtle sm:inline">
+              {track.bpmVibe}
+            </span>
+          </span>
 
-          <p className="mt-1.5 line-clamp-1 max-w-[78ch] text-xs text-muted">
-            {track.reason}
-          </p>
-        </div>
+          {!isExpanded && (
+            <span className="mt-1.5 line-clamp-1 max-w-[78ch] text-[13px] text-muted">
+              {track.reason}
+            </span>
+          )}
+        </button>
 
         {/* Right Actions: Play/Pause + Hover Reroll + Overflow Menu */}
         <div
@@ -217,7 +247,7 @@ export function TrackRow({
                   ? `${track.title} 일시정지`
                   : `${track.title} 재생`
               }
-              className={`inline-flex h-8 items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-semibold transition ${
+              className={`inline-flex h-8 items-center gap-1 rounded-[2px] px-2.5 text-xs font-semibold transition ${
                 isCurrent
                   ? "bg-accent text-accent-contrast"
                   : "border border-hairline text-ink hover:border-ink hover:bg-accent hover:text-accent-contrast"
@@ -237,13 +267,28 @@ export function TrackRow({
             </button>
           )}
 
+          {!playableOnWeb && (
+            <a
+              href={track.youtubeMusicUrl}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`${track.title} YouTube Music에서 듣기`}
+              className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-hairline px-2.5 text-xs font-semibold text-ink transition-colors hover:border-ink"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span className="hidden sm:inline">듣기</span>
+            </a>
+          )}
+
           <button
             type="button"
             disabled={isRerolling || extending}
             onClick={() => onReroll()}
-            title="다른 곡으로 교체"
+            title="다른 곡으로 교체 (R)"
             aria-label={`${track.title} 교체`}
-            className="hidden h-8 w-8 items-center justify-center rounded-[2px] text-subtle opacity-0 transition hover:bg-accent-soft hover:text-ink disabled:opacity-40 group-hover:opacity-100 sm:inline-flex"
+            className={`hidden h-8 w-8 items-center justify-center rounded-[2px] text-subtle transition hover:bg-accent-soft hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 sm:inline-flex ${
+              isRerolling ? "opacity-100" : "opacity-0"
+            }`}
           >
             {isRerolling ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin opacity-100" />
@@ -262,7 +307,7 @@ export function TrackRow({
           </button>
 
           {isMenuOpen && (
-            <div className="ed-fade-in absolute right-0 top-[calc(100%+4px)] z-30 w-52 rounded-[2px] border border-hairline bg-sheet py-1 text-xs shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+            <div className="ed-fade-in absolute right-0 top-[calc(100%+4px)] z-30 w-52 rounded-[2px] border border-hairline bg-sheet py-1 text-xs shadow-[var(--shadow-pop)]">
               <button
                 type="button"
                 disabled={isRerolling || extending}
@@ -295,8 +340,8 @@ export function TrackRow({
                   }}
                   className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-ink-soft hover:bg-accent-soft hover:text-ink"
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-muted" />
-                  이 곡 결로 파생 셋리
+                  <Sparkles className="h-3.5 w-3.5 text-muted" />이 곡 결로 파생
+                  셋리
                 </button>
               )}
 
@@ -365,7 +410,7 @@ export function TrackRow({
                   </button>
                   <button
                     type="button"
-                    disabled={idx === totalCount - 1}
+                    disabled={idx === tracks.length - 1}
                     onClick={() => {
                       onMove(1);
                       onCloseMenu();
@@ -396,6 +441,16 @@ export function TrackRow({
         </div>
       </div>
 
+      {isExpanded && (
+        <div id={`track-detail-${track.id}`} className="ed-fade-in">
+          <TrackDetail
+            track={track}
+            tracks={tracks}
+            onSelectTrack={onSelectConnected}
+          />
+        </div>
+      )}
+
       {/* Inline Reroll Hint Panel */}
       {rerollHintOpen && (
         <div className="border-t border-hairline bg-sheet-muted px-4 py-3 sm:px-5">
@@ -421,7 +476,7 @@ export function TrackRow({
                   setRerollHintOpen(false);
                   onReroll(hint);
                 }}
-                className="rounded-[2px] border border-hairline bg-paper px-2.5 py-1 text-[11px] font-medium text-ink-soft transition hover:border-ink hover:text-ink"
+                className="rounded-[2px] border border-hairline bg-paper px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:border-ink hover:text-ink"
               >
                 {hint}
               </button>
@@ -459,8 +514,8 @@ export function TrackRow({
         <div className="border-t border-hairline bg-sheet-muted px-4 py-3 sm:px-5">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-              <Sparkles className="h-3.5 w-3.5 text-muted" />
-              「{track.title}」 결로 새 셋리 파생 생성
+              <Sparkles className="h-3.5 w-3.5 text-muted" />「{track.title}」
+              결로 새 셋리 파생 생성
             </span>
             <button
               type="button"
@@ -503,7 +558,7 @@ export function TrackRow({
                 <div className="text-xs font-semibold text-ink">
                   {opt.title}
                 </div>
-                <div className="mt-0.5 truncate text-[11px] text-muted">
+                <div className="mt-0.5 truncate text-xs text-muted">
                   {opt.desc}
                 </div>
               </button>

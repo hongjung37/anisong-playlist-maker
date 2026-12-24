@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Plus, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Moon, Plus, Sun, X } from "lucide-react";
 import { ArchiveView } from "@/components/ArchiveView";
+import { BrandMark } from "@/components/BrandMark";
 import {
   PlaylistBuilder,
   type PlaylistBuilderHandle,
@@ -14,8 +15,14 @@ import {
 } from "@/components/PlaylistPlayer";
 import { PlaylistWorkspace } from "@/components/PlaylistWorkspace";
 import { SetupModal } from "@/components/SetupModal";
+import { ShareDialog } from "@/components/ShareDialog";
+import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { ToolsMenu } from "@/components/ToolsMenu";
 import { UndoToast, type ToastState } from "@/components/UndoToast";
+import { WelcomeIntro } from "@/components/WelcomeIntro";
+import { WorkspaceSkeleton } from "@/components/WorkspaceSkeleton";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { isTypingEvent, shouldIgnoreShortcut } from "@/lib/shortcuts";
 import type {
   AuthStatus,
   CustomPreset,
@@ -35,14 +42,18 @@ const LEGACY_PLAYLIST_KEY = "anitune_last_playlist_v1";
 
 type ActiveView = "setlist" | "archive";
 
-const SHORTCUT_ITEMS = [
-  { key: "/", desc: "트랙 · 보관함 · 시드 검색 포커스" },
-  { key: "Space", desc: "재생 / 일시정지 (플레이어 활성 시)" },
-  { key: "Shift + ← / →", desc: "이전 / 다음 트랙 이동" },
-  { key: "N", desc: "선곡 조건 드로어 열기 / 닫기" },
-  { key: "?", desc: "단축키 안내 열기 / 닫기" },
-  { key: "Esc", desc: "열린 드로어 · 메뉴 · 모달 닫기" },
-];
+/** 제목은 샘플 셋리끼리 같을 수 있으므로 담긴 곡까지 비교한다. */
+function isSameSetlist(
+  a: GeneratedPlaylist | null,
+  b: GeneratedPlaylist | null
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.title === b.title &&
+    a.tracks.length === b.tracks.length &&
+    a.tracks.every((track, i) => track.id === b.tracks[i].id)
+  );
+}
 
 export default function HomePage() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
@@ -59,6 +70,9 @@ export default function HomePage() {
   const [anilistUsername, setAnilistUsername] = useState<string | null>(null);
   const [hasOtherAccountData, setHasOtherAccountData] = useState(false);
 
+  const [stateStatus, setStateStatus] = useState<"loading" | "ready" | "error">(
+    "loading"
+  );
   const [loading, setLoading] = useState(false);
   const [generationProgress, setGenerationProgress] =
     useState<GenerationProgressState | null>(null);
@@ -73,6 +87,9 @@ export default function HomePage() {
   const [builderDrawerOpen, setBuilderDrawerOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  // 다른 셋리를 열면 편집 화면의 임시 상태(내보내기 결과, 필터)를 비우는 key
+  const [playlistEpoch, setPlaylistEpoch] = useState(0);
   const [scrolled, setScrolled] = useState(false);
 
   // Persistent playback queue kept in HomePage so Archive browsing never stops audio
@@ -111,6 +128,7 @@ export default function HomePage() {
 
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const builderRef = useRef<PlaylistBuilderHandle | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<PlaylistPlayerHandle | null>(null);
   const toastSeqRef = useRef(0);
 
@@ -119,7 +137,13 @@ export default function HomePage() {
     setToast({ id: toastSeqRef.current, ...next });
   }, []);
 
+  // 늦게 도착한 상태 응답이 그 사이 새로 만든 셋리를 덮어쓰지 않게 하는 순번
+  const stateRequestRef = useRef(0);
+
   const fetchAuthAndUserState = useCallback(async () => {
+    stateRequestRef.current += 1;
+    const requestId = stateRequestRef.current;
+    const isStale = () => stateRequestRef.current !== requestId;
     try {
       const [authRes, stateRes, watchedRes] = await Promise.all([
         fetch("/api/auth/status", { cache: "no-store" }),
@@ -173,15 +197,20 @@ export default function HomePage() {
           // Ignore
         }
 
+        if (isStale()) return;
         setTasteProfile(userData.tasteProfile);
         setPlaylist(userData.lastPlaylist);
         setPlaylistHistory(userData.playlistHistory ?? []);
         setCustomPresets(userData.customPresets ?? []);
         setAnilistUsername(userData.anilistUsername ?? null);
         setHasOtherAccountData(Boolean(userData.hasOtherAccountData));
+        setStateStatus("ready");
+      } else if (!isStale()) {
+        setStateStatus("error");
       }
     } catch {
-      // Ignore transient network errors
+      if (isStale()) return;
+      setStateStatus((prev) => (prev === "ready" ? prev : "error"));
     }
   }, []);
 
@@ -245,80 +274,59 @@ export default function HomePage() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Global keyboard shortcuts
+  // 화면 전체 단축키. 곡에 대한 단축키는 PlaylistWorkspace가 처리한다.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInput =
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
-
-      if (e.key === "Escape") {
-        if (shortcutsOpen) {
-          setShortcutsOpen(false);
-          return;
-        }
-        if (setupOpen) {
-          setSetupOpen(false);
-          return;
-        }
-        if (builderDrawerOpen) {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (builderDrawerOpen) {
+        // 드로어 위에 다른 창이 떠 있으면 그 창이 먼저 처리한다.
+        if (document.querySelectorAll('[role="dialog"]').length > 1) return;
+        if (event.key === "Escape") {
           setBuilderDrawerOpen(false);
-          return;
+        } else if (event.code === "KeyN" && !isTypingEvent(event)) {
+          event.preventDefault();
+          setBuilderDrawerOpen(false);
+        } else if (event.code === "Slash" && !isTypingEvent(event)) {
+          event.preventDefault();
+          document.getElementById("seed-search-input")?.focus();
         }
         return;
       }
 
-      if (isInput || e.metaKey || e.ctrlKey || e.altKey) return;
+      const isHelpKey = event.code === "Slash" && event.shiftKey;
+      if (isHelpKey && shortcutsOpen) {
+        event.preventDefault();
+        setShortcutsOpen(false);
+        return;
+      }
+      if (shouldIgnoreShortcut(event)) return;
 
-      if (e.key === "?") {
-        e.preventDefault();
-        setShortcutsOpen((prev) => !prev);
-      } else if (e.key === "n" || e.key === "N") {
+      if (isHelpKey) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+      } else if (event.code === "KeyN" && !event.shiftKey) {
         if (playlist || loading) {
-          e.preventDefault();
+          event.preventDefault();
           setActiveView("setlist");
-          setBuilderDrawerOpen((prev) => !prev);
+          setBuilderDrawerOpen(true);
         }
-      } else if (e.key === "/") {
-        const seedSearch = document.getElementById(
-          "seed-search-input"
-        ) as HTMLInputElement | null;
-        const trackSearch = document.getElementById(
-          "track-search-input"
-        ) as HTMLInputElement | null;
-        const archiveSearch = document.getElementById(
-          "archive-search-input"
-        ) as HTMLInputElement | null;
-        if (builderDrawerOpen && seedSearch) {
-          e.preventDefault();
-          seedSearch.focus();
-        } else if (activeView === "archive" && archiveSearch) {
-          e.preventDefault();
-          archiveSearch.focus();
-        } else if (activeView === "setlist" && trackSearch) {
-          e.preventDefault();
-          trackSearch.focus();
-        } else if (seedSearch) {
-          e.preventDefault();
-          seedSearch.focus();
+      } else if (event.code === "Slash") {
+        const inputId =
+          activeView === "archive"
+            ? "archive-search-input"
+            : "track-search-input";
+        const input =
+          document.getElementById(inputId) ??
+          document.getElementById("seed-search-input");
+        if (input) {
+          event.preventDefault();
+          input.focus();
         }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    activeView,
-    builderDrawerOpen,
-    loading,
-    playlist,
-    setupOpen,
-    shortcutsOpen,
-  ]);
+  }, [activeView, builderDrawerOpen, loading, playlist, shortcutsOpen]);
 
   const toggleTheme = () => {
     const isDark = document.documentElement.classList.toggle("dark");
@@ -355,11 +363,8 @@ export default function HomePage() {
   };
 
   const openHistoryPlaylist = (next: GeneratedPlaylist) => {
-    setQueueMatchesViewed(
-      Boolean(playingPlaylistSnapshot) &&
-        next.title === playingPlaylistSnapshot?.title &&
-        next.tracks[0]?.id === playingPlaylistSnapshot?.tracks[0]?.id
-    );
+    setQueueMatchesViewed(isSameSetlist(next, playingPlaylistSnapshot));
+    setPlaylistEpoch((n) => n + 1);
     setPlaylist(next);
     setActiveView("setlist");
     syncPlaylistToServer(next);
@@ -367,6 +372,7 @@ export default function HomePage() {
 
   const handleReturnToPlayingSetlist = () => {
     if (playingPlaylistSnapshot && !queueMatchesViewed) {
+      setPlaylistEpoch((n) => n + 1);
       setPlaylist(playingPlaylistSnapshot);
       setQueueMatchesViewed(true);
       syncPlaylistToServer(playingPlaylistSnapshot);
@@ -396,16 +402,16 @@ export default function HomePage() {
     trackId: string,
     patch: Pick<
       PlaylistTrack,
-      "youtubeVideoId" | "youtubeCandidateIds" | "youtubeUrl" | "youtubeMusicUrl"
+      | "youtubeVideoId"
+      | "youtubeCandidateIds"
+      | "youtubeUrl"
+      | "youtubeMusicUrl"
     >
   ) => {
     const patchTrack = (t: PlaylistTrack): PlaylistTrack => {
       if (t.id !== trackId) return t;
       const fallbackCover =
-        !t.coverImage &&
-        patch.youtubeVideoId &&
-        t.scene &&
-        t.scene !== "anime"
+        !t.coverImage && patch.youtubeVideoId && t.scene && t.scene !== "anime"
           ? `https://i.ytimg.com/vi/${patch.youtubeVideoId}/hqdefault.jpg`
           : t.coverImage;
       return { ...t, ...patch, coverImage: fallbackCover };
@@ -464,10 +470,11 @@ export default function HomePage() {
 
     setPlaylistHistory((prev) => prev.filter((entry) => entry.id !== entryId));
     try {
-      await fetch(
+      const deleteRes = await fetch(
         `/api/user/state?target=historyEntry&id=${encodeURIComponent(entryId)}`,
         { method: "DELETE" }
       );
+      if (!deleteRes.ok) throw new Error("delete failed");
       showToast({
         message: `「${removed.title}」 보관함에서 삭제됨`,
         onUndo: () => {
@@ -493,11 +500,18 @@ export default function HomePage() {
         },
       });
     } catch {
-      // Ignore
+      setPlaylistHistory((prev) =>
+        prev.some((entry) => entry.id === entryId)
+          ? prev
+          : [...prev.slice(0, idx), removed, ...prev.slice(idx)]
+      );
+      showToast({ message: "삭제하지 못했습니다. 연결을 확인해 주세요." });
     }
   };
 
   const handleGenerate = async (request: PlaylistGenerateRequest) => {
+    stateRequestRef.current += 1;
+    setStateStatus("ready");
     setBuilderDrawerOpen(false);
     setActiveView("setlist");
     setLoading(true);
@@ -521,7 +535,7 @@ export default function HomePage() {
 
       const contentType = res.headers.get("content-type") ?? "";
       if (!contentType.includes("application/x-ndjson") || !res.body) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.error || "플레이리스트 생성에 실패했습니다.");
         }
@@ -531,6 +545,7 @@ export default function HomePage() {
             playlistHistory?: PlaylistHistoryEntry[];
           };
         setQueueMatchesViewed(false);
+        setPlaylistEpoch((n) => n + 1);
         setPlaylist(generated);
         if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
         return;
@@ -587,6 +602,7 @@ export default function HomePage() {
 
       const { playlistHistory: updatedHistory, ...generated } = finalPayload;
       setQueueMatchesViewed(false);
+      setPlaylistEpoch((n) => n + 1);
       setPlaylist(generated);
       if (Array.isArray(updatedHistory)) setPlaylistHistory(updatedHistory);
     } catch (err) {
@@ -606,10 +622,14 @@ export default function HomePage() {
   };
 
   const hasPlaylistOrLoading = Boolean(playlist || loading);
-  const showInlineBuilder = activeView === "setlist" && !hasPlaylistOrLoading;
-  const knownTrackCount = playlist
-    ? playlist.tracks.filter((t) => t.inUserLibrary).length
-    : 0;
+  const isRestoring =
+    stateStatus === "loading" &&
+    !hasPlaylistOrLoading &&
+    activeView === "setlist";
+  const showInlineBuilder =
+    activeView === "setlist" && !hasPlaylistOrLoading && !isRestoring;
+  const isDrawerVisible = builderDrawerOpen && !showInlineBuilder;
+  useFocusTrap(drawerRef, isDrawerVisible);
   const canResolveYouTube = Boolean(
     authStatus?.youtubeConnected || authStatus?.youtubeApiKeyConfigured
   );
@@ -620,114 +640,69 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-paper text-ink-soft">
-      {/* Minimal 3-Column Editorial Header */}
       <header
-        className={`sticky top-0 z-40 h-16 bg-paper/92 backdrop-blur-md transition-shadow ${
-          scrolled
-            ? "shadow-[0_1px_0_var(--hairline),0_4px_18px_rgba(1,43,85,0.05)] dark:shadow-[0_1px_0_var(--hairline),0_6px_24px_rgba(0,0,0,0.35)]"
-            : "border-b border-hairline/70"
+        className={`sticky top-0 z-40 h-14 border-b bg-paper transition-colors sm:h-16 ${
+          scrolled ? "border-hairline-strong" : "border-hairline"
         }`}
       >
-        <div className="mx-auto grid h-full max-w-[1440px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 sm:px-7">
-          <nav className="flex min-w-0 items-center gap-5" aria-label="주요 보기">
-            <button
-              type="button"
-              onClick={() => setActiveView("setlist")}
-              className={`relative whitespace-nowrap py-1.5 text-[13px] tracking-[-0.01em] transition ${
-                activeView === "setlist"
-                  ? "font-bold text-ink"
-                  : "font-normal text-muted hover:text-ink"
-              }`}
-            >
-              셋리
-              <span
-                className={`absolute bottom-0 left-0 right-0 h-[1.5px] bg-ink transition-transform duration-200 ${
-                  activeView === "setlist" ? "scale-x-100" : "scale-x-0"
+        <div className="mx-auto flex h-full max-w-[1440px] items-center gap-5 px-5 sm:gap-8 sm:px-7">
+          <button
+            type="button"
+            onClick={() => setActiveView("setlist")}
+            aria-label="AniTune 셋리 화면으로"
+            className="flex shrink-0 items-center gap-2"
+          >
+            <BrandMark className="h-6 w-6" />
+            <span className="hidden text-[17px] font-extrabold tracking-[-0.03em] text-ink sm:inline">
+              AniTune
+            </span>
+          </button>
+
+          <nav
+            className="flex h-full min-w-0 items-stretch gap-5"
+            aria-label="주요 보기"
+          >
+            {(
+              [
+                { view: "setlist", label: "셋리", count: 0 },
+                {
+                  view: "archive",
+                  label: "보관함",
+                  count: playlistHistory.length,
+                },
+              ] as const
+            ).map(({ view, label, count }) => (
+              <button
+                key={view}
+                type="button"
+                aria-current={activeView === view ? "page" : undefined}
+                onClick={() => setActiveView(view)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 pt-0.5 text-sm transition-colors ${
+                  activeView === view
+                    ? "border-ink font-bold text-ink"
+                    : "border-transparent font-medium text-muted hover:text-ink"
                 }`}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView("archive")}
-              className={`relative inline-flex items-center gap-1.5 whitespace-nowrap py-1.5 text-[13px] tracking-[-0.01em] transition ${
-                activeView === "archive"
-                  ? "font-bold text-ink"
-                  : "font-normal text-muted hover:text-ink"
-              }`}
-            >
-              <span>보관함</span>
-              {playlistHistory.length > 0 && (
-                <span className="text-[11px] font-normal tabular-nums text-subtle">
-                  {playlistHistory.length}
-                </span>
-              )}
-              <span
-                className={`absolute bottom-0 left-0 right-0 h-[1.5px] bg-ink transition-transform duration-200 ${
-                  activeView === "archive" ? "scale-x-100" : "scale-x-0"
-                }`}
-              />
-            </button>
+              >
+                {label}
+                {count > 0 && (
+                  <span className="text-xs font-normal tabular-nums text-subtle">
+                    {count}
+                  </span>
+                )}
+              </button>
+            ))}
           </nav>
 
-          <div className="flex flex-col items-center justify-center text-center">
-            <button
-              type="button"
-              onClick={() => setActiveView("setlist")}
-              className="inline-flex items-baseline gap-2 leading-tight"
-            >
-              <span className="text-[18px] font-extrabold tracking-[-0.03em] text-ink">
-                AniTune
-              </span>
-              <span className="hidden text-[11px] font-medium tracking-[0.06em] text-subtle sm:inline">
-                Archive
-              </span>
-            </button>
-            <div className="hidden items-center gap-3 text-[11px] text-muted sm:flex">
-              {playlist ? (
-                <>
-                  <span>
-                    트랙{" "}
-                    <strong className="font-semibold tabular-nums text-ink">
-                      {playlist.tracks.length}
-                    </strong>
-                    곡
-                  </span>
-                  {knownTrackCount > 0 && (
-                    <span>
-                      아는 곡{" "}
-                      <strong className="font-semibold tabular-nums text-ink">
-                        {knownTrackCount}
-                      </strong>
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span>애니송 셋리 큐레이션</span>
-              )}
-              {authStatus?.youtubeConnected && (
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-pos" />
-                  <span>YT</span>
-                </span>
-              )}
-              {authStatus?.spotifyConnected && (
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-pos" />
-                  <span>SP</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={toggleTheme}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-sm text-muted transition hover:bg-accent-soft hover:text-ink"
-              title="다크룸 / 라이트 모드 전환"
-              aria-label="다크룸 / 라이트 모드 전환"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] text-muted transition-colors hover:bg-accent-soft hover:text-ink"
+              title="밝은 화면과 어두운 화면 전환"
+              aria-label="밝은 화면과 어두운 화면 전환"
             >
-              ◐
+              <Sun className="hidden h-4 w-4 dark:block" />
+              <Moon className="h-4 w-4 dark:hidden" />
             </button>
 
             <ToolsMenu
@@ -742,14 +717,15 @@ export default function HomePage() {
             {hasPlaylistOrLoading && (
               <button
                 type="button"
+                aria-label="새 셋리"
                 onClick={() => {
                   setActiveView("setlist");
                   setBuilderDrawerOpen(true);
                 }}
-                className="inline-flex items-center gap-1 rounded-[2px] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85"
+                className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-[2px] bg-accent px-2.5 text-[13px] font-semibold text-accent-contrast transition-opacity hover:opacity-85 sm:px-3.5"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>새 셋리</span>
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">새 셋리</span>
               </button>
             )}
           </div>
@@ -809,6 +785,30 @@ export default function HomePage() {
           </div>
         )}
 
+        {stateStatus === "error" && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[2px] border border-warn/30 bg-warn-soft px-4 py-3 text-[13px] text-warn"
+          >
+            <span>
+              저장된 셋리를 불러오지 못했습니다. 지금 새로 만들 수는 있지만 이전
+              보관함은 보이지 않습니다.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setStateStatus("loading");
+                void fetchAuthAndUserState();
+              }}
+              className="font-semibold underline underline-offset-4"
+            >
+              다시 불러오기
+            </button>
+          </div>
+        )}
+
+        {isRestoring && <WorkspaceSkeleton />}
+
         {/* Persistent Sequential Web Player */}
         {effectiveActiveTrackId && (
           <PlaylistPlayer
@@ -820,9 +820,7 @@ export default function HomePage() {
             canResolveYouTube={canResolveYouTube}
             viewMode={playerViewMode}
             onChangeViewMode={handleChangePlayerViewMode}
-            forceDocked={
-              activeView !== "setlist" || !queueMatchesViewed
-            }
+            forceDocked={activeView !== "setlist" || !queueMatchesViewed}
             playingPlaylistTitle={
               activeView !== "setlist" || !queueMatchesViewed
                 ? playingPlaylistTitle
@@ -850,6 +848,7 @@ export default function HomePage() {
         {/* Setlist View */}
         {activeView === "setlist" && hasPlaylistOrLoading && (
           <PlaylistWorkspace
+            key={playlistEpoch}
             playlist={playlist}
             loading={loading}
             generationProgress={generationProgress}
@@ -864,21 +863,12 @@ export default function HomePage() {
             onGenerateSpinoff={(req) => void handleGenerate(req)}
             onOpenSetup={() => setSetupOpen(true)}
             onOpenBuilder={() => setBuilderDrawerOpen(true)}
+            onOpenShare={() => setShareOpen(true)}
           />
         )}
 
-        {/* First-time centered intro */}
         {showInlineBuilder && (
-          <div className="mx-auto max-w-2xl">
-            <div className="mb-6 border-b border-hairline pb-5">
-              <h1 className="text-2xl font-bold tracking-[-0.03em] text-ink sm:text-[26px]">
-                작품의 흐름이 이어지는 애니송 셋리
-              </h1>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                좋아하는 작품과 분위기를 고르면 OP·ED·삽입곡의 결을 맞춘 셋리를 만들고 YouTube Music·Spotify에 바로 저장합니다.
-              </p>
-            </div>
-          </div>
+          <WelcomeIntro onStart={(request) => void handleGenerate(request)} />
         )}
 
         {/* Persistent Builder */}
@@ -887,7 +877,7 @@ export default function HomePage() {
             showInlineBuilder
               ? "mx-auto max-w-2xl"
               : builderDrawerOpen
-                ? "fixed inset-0 z-50 flex justify-end bg-[#0e2032]/40 backdrop-blur-[1px] dark:bg-black/65"
+                ? "fixed inset-0 z-50 flex justify-end bg-scrim"
                 : "hidden"
           }
           onClick={
@@ -899,10 +889,19 @@ export default function HomePage() {
           }
         >
           <div
+            ref={drawerRef}
+            {...(isDrawerVisible
+              ? {
+                  role: "dialog",
+                  "aria-modal": true,
+                  "aria-label": "선곡 조건",
+                  tabIndex: -1,
+                }
+              : {})}
             className={
               showInlineBuilder
                 ? "w-full"
-                : "ed-fade-in relative h-full w-full max-w-[520px] overflow-y-auto border-l border-hairline bg-paper shadow-[0_0_48px_rgba(1,43,85,0.16)] dark:shadow-[0_0_48px_rgba(0,0,0,0.6)]"
+                : "ed-fade-in relative h-full w-full max-w-[520px] outline-none overflow-y-auto border-l border-hairline bg-paper shadow-[var(--shadow-overlay)]"
             }
           >
             <PlaylistBuilder
@@ -955,11 +954,16 @@ export default function HomePage() {
         )}
       </main>
 
-      <SetupModal
-        open={setupOpen}
-        onClose={() => setSetupOpen(false)}
-        authStatus={authStatus}
-      />
+      {setupOpen && (
+        <SetupModal
+          onClose={() => setSetupOpen(false)}
+          authStatus={authStatus}
+        />
+      )}
+
+      {shareOpen && playlist && (
+        <ShareDialog playlist={playlist} onClose={() => setShareOpen(false)} />
+      )}
 
       <UndoToast
         toast={toast}
@@ -968,40 +972,7 @@ export default function HomePage() {
       />
 
       {shortcutsOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e2032]/45 p-4 backdrop-blur-[2px] dark:bg-black/70"
-          role="dialog"
-          aria-modal="true"
-          aria-label="단축키 안내"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShortcutsOpen(false);
-          }}
-        >
-          <div className="ed-fade-in relative w-full max-w-sm rounded-[2px] border border-hairline bg-sheet p-6 shadow-[0_20px_50px_rgba(1,43,85,0.14)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.6)]">
-            <button
-              type="button"
-              onClick={() => setShortcutsOpen(false)}
-              className="absolute right-4 top-4 rounded-full p-1 text-muted hover:bg-accent-soft hover:text-ink"
-              aria-label="닫기"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h2 className="mb-4 text-sm font-bold text-ink">키보드 단축키</h2>
-            <ul className="divide-y divide-hairline">
-              {SHORTCUT_ITEMS.map((item) => (
-                <li
-                  key={item.key}
-                  className="flex items-center justify-between gap-4 py-2.5 text-xs"
-                >
-                  <span className="text-muted">{item.desc}</span>
-                  <kbd className="shrink-0 rounded-[2px] border border-hairline-strong bg-sheet-muted px-2 py-0.5 font-sans text-[11px] font-semibold text-ink">
-                    {item.key}
-                  </kbd>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
       )}
     </div>
   );

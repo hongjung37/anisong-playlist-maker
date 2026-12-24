@@ -35,6 +35,7 @@ import type {
 import { AniListSeedImporter } from "@/components/AniListSeedImporter";
 import { MoodTournamentModal } from "@/components/MoodTournamentModal";
 import { TasteProfilePanel } from "@/components/TasteProfilePanel";
+import { PRESETS } from "@/lib/presets";
 import { WatchedAnimePanel } from "@/components/WatchedAnimePanel";
 
 const MOOD_OPTIONS = [
@@ -157,104 +158,6 @@ const ERA_OPTIONS: Array<{ value: EraFilter; label: string }> = [
   { value: "2010s", label: "2010년대" },
   { value: "2000s", label: "2000년대" },
   { value: "classic", label: "1990년대 이하" },
-];
-
-const PRESETS: Array<{
-  label: string;
-  data: Partial<PlaylistGenerateRequest>;
-}> = [
-  {
-    label: "청춘 밴드 록",
-    data: {
-      scenes: ["anime"],
-      seeds: ["봇치 더 록!", "걸즈 밴드 크라이"],
-      moods: ["질주감 / 열혈", "청량 / 여름"],
-      genres: ["기타록 / 밴드"],
-      themeTypes: ["OP", "ED", "INSERT"],
-      era: "2020s",
-      popularityLevel: 3,
-      prompt: "기타와 베이스가 돋보이는 극중 라이브 및 밴드 곡 위주로 이어지게 구성해 줘.",
-    },
-  },
-  {
-    label: "새벽 감성 ED",
-    data: {
-      scenes: ["anime"],
-      seeds: ["장송의 프리렌", "바케모노가타리"],
-      moods: ["새벽 감성", "울컥 / 감동"],
-      genres: ["어쿠스틱 / 피아노 발라드"],
-      themeTypes: ["ED", "INSERT"],
-      era: "ALL",
-      popularityLevel: 3,
-      prompt: "새벽에 혼자 듣기 좋은 잔잔한 도입부에서 후렴에 벅차오르는 흐름.",
-    },
-  },
-  {
-    label: "다크 배틀",
-    data: {
-      scenes: ["anime"],
-      seeds: ["주술회전", "체인소 맨"],
-      moods: ["다크 / 비장함", "질주감 / 열혈"],
-      genres: ["기타록 / 밴드", "일렉트로 / 퓨처베이스"],
-      themeTypes: ["OP", "OST"],
-      era: "2020s",
-      popularityLevel: 2,
-      prompt: "강렬한 비트와 어두운 분위기의 최신 다크 판타지 배틀 트랙 중심.",
-    },
-  },
-  {
-    label: "이세계 · 오케스트라",
-    data: {
-      scenes: ["anime"],
-      seeds: ["Re:제로부터 시작하는 이세계 생활", "알드노아. 제로"],
-      moods: ["몽환 / 이세계", "울컥 / 감동"],
-      genres: ["심포닉 / 오케스트라"],
-      themeTypes: ["OP", "ED", "OST", "INSERT"],
-      era: "ALL",
-      popularityLevel: 3,
-      prompt: "신스와 오케스트라 스케일이 큰 웅장한 곡들과 몽환적인 엔딩을 섞어 줘.",
-    },
-  },
-  {
-    label: "나나히라 · 전파",
-    data: {
-      scenes: ["rhythm_doujin", "anime"],
-      seeds: ["나나히라", "Camellia"],
-      moods: ["발랄 / 일상", "질주감 / 열혈"],
-      genres: ["전파송 / 덴파", "유로비트 / 하이테크"],
-      themeTypes: ["DOUJIN", "RHYTHM", "OP", "CHARACTER"],
-      era: "ALL",
-      popularityLevel: 3,
-      prompt: "나나히라·Confetto 특유의 하이톤 전파송과 결이 맞는 리듬게임/애니 전파곡을 자연스럽게 이어줘.",
-    },
-  },
-  {
-    label: "보카로 록 × 밴드",
-    data: {
-      scenes: ["anime", "vocaloid"],
-      vocaloidVocalMode: "original_only",
-      seeds: ["봇치 더 록!", "wowaka", "Orangestar"],
-      moods: ["질주감 / 열혈", "울컥 / 감동"],
-      genres: ["기타록 / 밴드", "보컬로이드 / 우타이테계"],
-      themeTypes: ["OP", "INSERT", "VOCALOID"],
-      era: "ALL",
-      popularityLevel: 3,
-      prompt: "빠른 기타 리프와 피아노 록 사운드를 다리 삼아 밴드 애니송과 보카로 록을 매끄럽게 교차해 줘.",
-    },
-  },
-  {
-    label: "리듬게임 보스곡",
-    data: {
-      scenes: ["rhythm_doujin"],
-      seeds: ["SOUND VOLTEX", "t+pazolite", "USAO"],
-      moods: ["긴박 / 배틀", "질주감 / 열혈"],
-      genres: ["유로비트 / 하이테크", "일렉트로 / 퓨처베이스"],
-      themeTypes: ["RHYTHM", "DOUJIN"],
-      era: "ALL",
-      popularityLevel: 3,
-      prompt: "고BPM 해피하드코어, 스피드코어, 아트코어 중심으로 점차 템포가 끓어오르는 아케이드 셋리.",
-    },
-  },
 ];
 
 const FAMILIARITY_RATIOS: Record<FamiliarityLevel, string> = {
@@ -621,14 +524,14 @@ export function PlaylistBuilder({
           <h2 className="text-sm font-bold tracking-[-0.01em] text-ink">
             선곡 조건
           </h2>
-          <span className="text-[11px] text-subtle">최대 6개 시드</span>
+          <span className="text-xs text-subtle">최대 6개 시드</span>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={resetConditions}
-            className="inline-flex items-center gap-1 rounded-[2px] px-2 py-1 text-[11px] font-medium text-muted transition hover:bg-accent-soft hover:text-ink"
+            className="inline-flex items-center gap-1 rounded-[2px] px-2 py-1 text-xs font-medium text-muted transition hover:bg-accent-soft hover:text-ink"
             title="선곡 조건 초기화"
           >
             <RotateCcw className="h-3 w-3" />
@@ -653,7 +556,7 @@ export function PlaylistBuilder({
         <div className="py-5">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-ink">음악 씬</span>
-            <span className="text-[11px] text-subtle">
+            <span className="text-xs text-subtle">
               {scenes.length > 1
                 ? `크로스오버 (${scenes.length}개)`
                 : "복수 선택 가능"}
@@ -676,7 +579,7 @@ export function PlaylistBuilder({
                 >
                   <span className="text-xs font-semibold">{opt.label}</span>
                   <span
-                    className={`mt-0.5 truncate text-[10px] ${
+                    className={`mt-0.5 truncate text-[11px] ${
                       active ? "opacity-80" : "text-subtle"
                     }`}
                   >
@@ -689,7 +592,7 @@ export function PlaylistBuilder({
 
           {hasVocaloidScene && (
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-hairline/70 pt-3">
-              <span className="text-[11px] font-medium text-muted">
+              <span className="text-xs font-medium text-muted">
                 보컬 범위
               </span>
               <div className="inline-flex gap-1">
@@ -700,7 +603,7 @@ export function PlaylistBuilder({
                       key={opt.value}
                       type="button"
                       onClick={() => handleVocaloidModeChange(opt.value)}
-                      className={`rounded-[2px] border px-2 py-1 text-[10px] font-medium transition ${
+                      className={`rounded-[2px] border px-2 py-1 text-[11px] font-medium transition ${
                         active
                           ? "border-accent-border bg-accent-soft-strong font-semibold text-ink"
                           : "border-hairline text-muted hover:text-ink"
@@ -723,7 +626,7 @@ export function PlaylistBuilder({
               <button
                 type="button"
                 onClick={() => setTournamentOpen(true)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-ink underline-offset-4 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-medium text-ink underline-offset-4 hover:underline"
               >
                 <Trophy className="h-3 w-3 text-muted" />
                 8강 월드컵
@@ -732,7 +635,7 @@ export function PlaylistBuilder({
                 <button
                   type="button"
                   onClick={() => setSavingPresetOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-muted hover:text-ink"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
                 >
                   <Bookmark className="h-3 w-3" />
                   {savingPresetOpen ? "닫기" : "조건 저장"}
@@ -822,7 +725,7 @@ export function PlaylistBuilder({
               ? "기준 작품 · 곡 · 아티스트"
               : "기준 시드"}
           </label>
-          <p className="mb-2.5 text-[11px] text-muted">
+          <p className="mb-2.5 text-xs text-muted">
             {hasAnimeScene
               ? "영문·로마지 입력 시 AniList 자동완성 지원. Enter로 직접 추가할 수 있습니다."
               : "프로듀서, 서클, 리듬게임 기종 또는 곡명을 Enter로 추가하세요."}
@@ -858,7 +761,7 @@ export function PlaylistBuilder({
               type="button"
               onClick={() => addSeed(seedInput)}
               disabled={!seedInput.trim()}
-              className="absolute right-1.5 inline-flex items-center gap-0.5 rounded-[2px] bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-contrast transition hover:opacity-85 disabled:bg-hairline disabled:text-subtle"
+              className="absolute right-1.5 inline-flex items-center gap-0.5 rounded-[2px] bg-accent px-2.5 py-1 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:bg-hairline disabled:text-subtle"
             >
               {searching ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -870,7 +773,7 @@ export function PlaylistBuilder({
           </div>
 
           {searchResults.length > 0 && (
-            <div className="ed-fade-in absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-[2px] border border-hairline bg-sheet p-1 shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+            <div className="ed-fade-in absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-[2px] border border-hairline bg-sheet p-1 shadow-[var(--shadow-pop)]">
               {searchResults.map((anime) => (
                 <button
                   key={anime.id}
@@ -900,7 +803,7 @@ export function PlaylistBuilder({
                     <div className="truncate text-xs font-semibold text-ink">
                       {anime.titleEnglish || anime.titleRomaji}
                     </div>
-                    <div className="truncate text-[11px] text-muted">
+                    <div className="truncate text-xs text-muted">
                       {anime.titleNative}{" "}
                       {anime.seasonYear ? `(${anime.seasonYear})` : ""}
                     </div>
@@ -944,7 +847,7 @@ export function PlaylistBuilder({
                         onClick={() =>
                           active ? removeSeed(seed) : addSeed(seed)
                         }
-                        className={`rounded-[2px] border px-2 py-0.5 text-[11px] transition ${
+                        className={`rounded-[2px] border px-2 py-0.5 text-xs transition ${
                           active
                             ? "border-accent bg-accent text-accent-contrast"
                             : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -967,7 +870,7 @@ export function PlaylistBuilder({
                         onClick={() =>
                           active ? removeSeed(seed) : addSeed(seed)
                         }
-                        className={`rounded-[2px] border px-2 py-0.5 text-[11px] transition ${
+                        className={`rounded-[2px] border px-2 py-0.5 text-xs transition ${
                           active
                             ? "border-accent bg-accent text-accent-contrast"
                             : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -992,7 +895,7 @@ export function PlaylistBuilder({
                       prev === "watched" ? null : "watched"
                     )
                   }
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-medium transition ${
                     activeSeedDrawer === "watched"
                       ? "border-ink bg-accent-soft text-ink"
                       : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -1014,7 +917,7 @@ export function PlaylistBuilder({
                       prev === "anilist" ? null : "anilist"
                     )
                   }
-                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-medium transition ${
                     activeSeedDrawer === "anilist"
                       ? "border-ink bg-accent-soft text-ink"
                       : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -1056,11 +959,11 @@ export function PlaylistBuilder({
 
               {watchedAnime.length > 0 && activeSeedDrawer === "watched" && (
                 <div className="mt-2.5 rounded-[2px] border border-hairline bg-sheet-muted p-3">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
                     <span className="font-semibold text-ink">
                       본 작품 선곡 반영
                     </span>
-                    <span className="text-[10px] text-subtle">
+                    <span className="text-[11px] text-subtle">
                       보관함 {watchedAnime.length}작품 기준
                     </span>
                   </div>
@@ -1078,7 +981,7 @@ export function PlaylistBuilder({
                           key={opt.value}
                           type="button"
                           onClick={() => setWatchedAnimeMode(opt.value)}
-                          className={`rounded-[2px] border py-1 text-[10px] font-medium transition ${
+                          className={`rounded-[2px] border py-1 text-[11px] font-medium transition ${
                             active
                               ? "border-accent bg-accent font-semibold text-accent-contrast"
                               : "border-hairline bg-paper text-muted hover:text-ink"
@@ -1151,7 +1054,7 @@ export function PlaylistBuilder({
                 취향 DNA · 아는 곡 비중
               </div>
               {!dnaDrawerOpen && (
-                <div className="mt-0.5 truncate text-[11px] text-muted">
+                <div className="mt-0.5 truncate text-xs text-muted">
                   {dnaSummary}
                 </div>
               )}
@@ -1191,7 +1094,7 @@ export function PlaylistBuilder({
                 장르 · 세부 튜닝 · 메모
               </div>
               {!advancedOpen && (
-                <div className="mt-0.5 truncate text-[11px] text-muted">
+                <div className="mt-0.5 truncate text-xs text-muted">
                   {advancedSummary}
                 </div>
               )}
@@ -1211,7 +1114,7 @@ export function PlaylistBuilder({
                   <span className="text-xs font-semibold text-ink">
                     장르 / 스타일
                   </span>
-                  <span className="text-[11px] text-subtle">
+                  <span className="text-xs text-subtle">
                     {genres.length > 0 ? `${genres.length}개 선택` : "자유"}
                   </span>
                 </div>
@@ -1223,7 +1126,7 @@ export function PlaylistBuilder({
                         key={genre}
                         type="button"
                         onClick={() => toggleGenre(genre)}
-                        className={`rounded-[2px] border px-2 py-1 text-[11px] font-medium transition ${
+                        className={`rounded-[2px] border px-2 py-1 text-xs font-medium transition ${
                           active
                             ? "border-accent bg-accent text-accent-contrast"
                             : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -1257,7 +1160,7 @@ export function PlaylistBuilder({
                       >
                         <span className="text-xs font-semibold">{opt.label}</span>
                         <span
-                          className={`text-[10px] ${
+                          className={`text-[11px] ${
                             active ? "opacity-80" : "text-subtle"
                           }`}
                         >
@@ -1300,7 +1203,7 @@ export function PlaylistBuilder({
                   >
                     인지도 (메이저 ↔ 마이너)
                   </label>
-                  <span className="text-[11px] font-medium text-muted">
+                  <span className="text-xs font-medium text-muted">
                     {activePopularity?.badge} · {activePopularity?.title}
                   </span>
                 </div>
@@ -1314,7 +1217,7 @@ export function PlaylistBuilder({
                   onChange={(e) =>
                     setPopularityLevel(Number(e.target.value) as PopularityLevel)
                   }
-                  className="mb-2 h-1 w-full cursor-pointer accent-[#012b55] dark:accent-[#e6ecf2]"
+                  className="mb-2 h-1 w-full cursor-pointer accent-accent"
                 />
                 <div className="grid grid-cols-4 gap-1">
                   {POPULARITY_STEPS.map((step) => {
@@ -1324,7 +1227,7 @@ export function PlaylistBuilder({
                         key={step.level}
                         type="button"
                         onClick={() => setPopularityLevel(step.level)}
-                        className={`rounded-[2px] border py-1 text-[10px] font-medium transition ${
+                        className={`rounded-[2px] border py-1 text-[11px] font-medium transition ${
                           active
                             ? "border-accent bg-accent font-semibold text-accent-contrast"
                             : "border-hairline text-muted hover:text-ink"
@@ -1336,7 +1239,7 @@ export function PlaylistBuilder({
                   })}
                 </div>
                 {activePopularity && (
-                  <p className="mt-1.5 text-[11px] text-muted">
+                  <p className="mt-1.5 text-xs text-muted">
                     {activePopularity.desc}
                   </p>
                 )}
@@ -1349,7 +1252,7 @@ export function PlaylistBuilder({
                     <div className="text-xs font-semibold text-ink">
                       이전 플리 중복 제외
                     </div>
-                    <div className="mt-0.5 text-[11px] text-muted">
+                    <div className="mt-0.5 text-xs text-muted">
                       {playlistHistory.length === 0
                         ? "이력이 쌓이면 이전 곡을 자동으로 제외합니다"
                         : excludeRecentEnabled
@@ -1362,7 +1265,7 @@ export function PlaylistBuilder({
                     type="checkbox"
                     checked={excludeRecentEnabled}
                     onChange={(e) => setExcludeRecentEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[#012b55] dark:accent-[#e6ecf2]"
+                    className="h-4 w-4 accent-accent"
                   />
                 </label>
 
@@ -1375,7 +1278,7 @@ export function PlaylistBuilder({
                           key={turns}
                           type="button"
                           onClick={() => setRecentExcludeTurns(turns)}
-                          className={`rounded-[2px] border py-1 text-[11px] font-medium transition ${
+                          className={`rounded-[2px] border py-1 text-xs font-medium transition ${
                             active
                               ? "border-accent-border bg-accent-soft-strong font-semibold text-ink"
                               : "border-hairline text-muted hover:text-ink"

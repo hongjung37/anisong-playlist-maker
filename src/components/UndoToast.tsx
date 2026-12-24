@@ -50,7 +50,7 @@ export function UndoToast({
             toast.onUndo?.();
             onDismiss();
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-contrast transition hover:opacity-85"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2 py-0.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85"
         >
           <RotateCcw className="h-3 w-3" />
           {toast.undoLabel ?? "실행 취소"}

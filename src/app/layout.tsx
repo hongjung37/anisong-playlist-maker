@@ -1,11 +1,38 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+const SITE_NAME = "AniTune";
+const TITLE = "AniTune — 흐름이 있는 애니송 셋리";
+const DESCRIPTION =
+  "좋아하는 작품을 고르면 오프닝부터 앵콜까지 순서를 짠 애니송 셋리를 만들어 줍니다. 링크와 이미지로 공유하고 YouTube Music, Spotify에 저장하세요.";
+
 export const metadata: Metadata = {
-  title: "AniTune — 애니송 셋리 · 플레이리스트 아카이브",
-  description:
-    "작품의 맥락과 OP·ED·삽입곡의 흐름을 짚어 애니송 플레이리스트를 구성하고 YouTube Music과 Spotify 계정에 바로 저장합니다.",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
+  ),
+  title: { default: TITLE, template: `%s — ${SITE_NAME}` },
+  description: DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    locale: "ko_KR",
+    title: TITLE,
+    description: DESCRIPTION,
+  },
+  twitter: { card: "summary_large_image" },
 };
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b111a" },
+  ],
+};
+
+// 한글과 일본어 한자를 각 언어의 자형으로 그리는 글꼴. 화면에 나온 글자 조각만 받는다.
+const FONT_STYLESHEET =
+  "https://cdn.jsdelivr.net/npm/pretendard-jp@1.3.9/dist/web/variable/pretendardvariable-jp-dynamic-subset.css";
 
 const THEME_INIT_SCRIPT = `
 (function() {
@@ -29,6 +56,12 @@ export default function RootLayout({
   return (
     <html lang="ko" suppressHydrationWarning className="h-full antialiased">
       <head>
+        <link
+          rel="preconnect"
+          href="https://cdn.jsdelivr.net"
+          crossOrigin="anonymous"
+        />
+        <link rel="stylesheet" href={FONT_STYLESHEET} precedence="default" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full bg-paper text-ink-soft selection:bg-accent-soft-strong selection:text-ink">

@@ -194,12 +194,12 @@ export function WatchedAnimePanel({
         <button
           type="button"
           onClick={handleToggle}
-          className="inline-flex items-center gap-1.5 rounded border border-hairline bg-sheet-muted px-2.5 py-1 text-[11px] font-medium text-ink-soft transition hover:border-hairline-strong hover:text-ink"
+          className="inline-flex items-center gap-1.5 rounded border border-hairline bg-sheet-muted px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:border-hairline-strong hover:text-ink"
         >
           <BookMarked className="h-3 w-3 text-obi" />
           <span>내 본 작품 보관함</span>
           <span
-            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
               items.length > 0
                 ? "bg-obi-soft text-obi-ink"
                 : "bg-sheet text-muted"
@@ -229,7 +229,7 @@ export function WatchedAnimePanel({
                     key={tab.value}
                     type="button"
                     onClick={() => setRatingTab(tab.value)}
-                    className={`rounded-[2px] border px-2 py-0.5 text-[10px] font-medium transition ${
+                    className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium transition ${
                       active
                         ? "border-accent bg-accent font-semibold text-accent-contrast"
                         : "border-hairline bg-paper text-muted hover:text-ink"
@@ -246,7 +246,7 @@ export function WatchedAnimePanel({
                 type="button"
                 disabled={seeds.length >= maxSeeds}
                 onClick={handleRandomPick}
-                className="inline-flex items-center gap-1 rounded border border-hairline-strong bg-sheet px-2 py-0.5 text-[10px] font-semibold text-ink-soft transition hover:text-ink disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-hairline-strong bg-sheet px-2 py-0.5 text-[11px] font-semibold text-ink-soft transition hover:text-ink disabled:opacity-40"
                 title="필터된 본 작품 중 무작위로 최대 3작품을 시드에 추가"
               >
                 <Shuffle className="h-2.5 w-2.5 text-cobalt" />
@@ -267,14 +267,14 @@ export function WatchedAnimePanel({
                 }
               }}
               placeholder="본 작품 제목 검색..."
-              className="min-w-0 flex-1 rounded border border-hairline bg-sheet px-2.5 py-1 text-[11px] text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
+              className="min-w-0 flex-1 rounded border border-hairline bg-sheet px-2.5 py-1 text-xs text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
             />
             {uniqueGenres.length > 0 && (
               <select
                 value={genreFilter}
                 onChange={(e) => setGenreFilter(e.target.value)}
                 aria-label="본 작품 장르 필터"
-                className="max-w-[130px] rounded border border-hairline bg-sheet px-2 py-1 text-[11px] text-ink focus:border-cobalt focus:outline-none"
+                className="max-w-[130px] rounded border border-hairline bg-sheet px-2 py-1 text-xs text-ink focus:border-cobalt focus:outline-none"
               >
                 <option value="ALL">전체 장르</option>
                 {uniqueGenres.map((g) => (
@@ -287,7 +287,7 @@ export function WatchedAnimePanel({
           </div>
 
           {error && (
-            <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-200">
+            <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-800 dark:text-red-200">
               {error}
             </div>
           )}
@@ -295,7 +295,7 @@ export function WatchedAnimePanel({
           {/* Watched list */}
           <div className="mt-2 max-h-60 space-y-1 overflow-y-auto pr-1">
             {filteredItems.length === 0 ? (
-              <p className="py-4 text-center text-[11px] text-muted">
+              <p className="py-4 text-center text-xs text-muted">
                 조건에 맞는 본 작품이 없습니다. 아래에서 직접 추가해 보세요.
               </p>
             ) : (
@@ -323,25 +323,25 @@ export function WatchedAnimePanel({
                       className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left disabled:opacity-45"
                     >
                       {item.rank !== null && (
-                        <span className="shrink-0 rounded bg-sheet-muted px-1 py-0.5 text-[10px] font-bold tabular-nums text-cobalt-ink">
+                        <span className="shrink-0 rounded bg-sheet-muted px-1 py-0.5 text-[11px] font-bold tabular-nums text-cobalt-ink">
                           #{item.rank}
                         </span>
                       )}
-                      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">
+                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
                         {item.title}
                       </span>
                       {item.status === "보는 중" && (
-                        <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                           보는 중
                         </span>
                       )}
                       {item.rating && (
-                        <span className="shrink-0 text-[10px] text-ink-soft">
+                        <span className="shrink-0 text-[11px] text-ink-soft">
                           {item.rating}
                         </span>
                       )}
                       {item.genre && (
-                        <span className="hidden shrink-0 rounded bg-sheet-muted px-1.5 py-0.5 text-[9px] text-muted sm:inline">
+                        <span className="hidden shrink-0 rounded bg-sheet-muted px-1.5 py-0.5 text-[11px] text-muted sm:inline">
                           {item.genre}
                         </span>
                       )}
@@ -383,13 +383,13 @@ export function WatchedAnimePanel({
                 }
               }}
               placeholder="직접 본 작품 추가 (예: 진격의 거인)"
-              className="min-w-[140px] flex-1 rounded border border-hairline bg-sheet px-2.5 py-1 text-[11px] text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
+              className="min-w-[140px] flex-1 rounded border border-hairline bg-sheet px-2.5 py-1 text-xs text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
             />
             <select
               value={newRating}
               onChange={(e) => setNewRating(e.target.value)}
               aria-label="새 작품 평점"
-              className="rounded border border-hairline bg-sheet px-2 py-1 text-[11px] text-ink focus:border-cobalt focus:outline-none"
+              className="rounded border border-hairline bg-sheet px-2 py-1 text-xs text-ink focus:border-cobalt focus:outline-none"
             >
               {ADD_RATING_OPTIONS.map((opt) => (
                 <option key={opt.label} value={opt.value}>
@@ -401,7 +401,7 @@ export function WatchedAnimePanel({
               type="button"
               disabled={submitting || !newTitle.trim()}
               onClick={() => void handleAddWatched()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-45"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-accent px-2.5 py-1 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-45"
             >
               {submitting ? (
                 <Loader2 className="h-3 w-3 animate-spin" />

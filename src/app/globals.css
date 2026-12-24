@@ -1,11 +1,10 @@
-@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Noto Sans JP", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-display: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Noto Sans JP", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: "Pretendard JP Variable", "Pretendard JP", "Pretendard Variable", "Pretendard", "Noto Sans KR", "Noto Sans JP", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-display: "Pretendard JP Variable", "Pretendard JP", "Pretendard Variable", "Pretendard", "Noto Sans KR", "Noto Sans JP", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 
   --color-paper: var(--paper);
   --color-sheet: var(--sheet);
@@ -31,6 +30,8 @@
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
 
+  --color-scrim: var(--scrim);
+
   /* Compatibility aliases mapped to editorial tokens */
   --color-cobalt: var(--cobalt);
   --color-cobalt-soft: var(--accent-soft);
@@ -49,7 +50,7 @@
   --ink: #012b55;
   --ink-soft: #1f3347;
   --muted: #546e87;
-  --subtle: #6d8196;
+  --subtle: #5d7288;
   --hairline: #e4eaf0;
   --hairline-strong: #cbd5e1;
 
@@ -68,6 +69,10 @@
   --neg-soft: rgba(158, 42, 59, 0.08);
   --warn: #8a5a00;
   --warn-soft: rgba(138, 90, 0, 0.08);
+
+  --scrim: rgba(14, 32, 50, 0.45);
+  --shadow-pop: 0 12px 32px rgba(1, 43, 85, 0.12);
+  --shadow-overlay: 0 20px 50px rgba(1, 43, 85, 0.16);
 }
 
 html.dark {
@@ -98,6 +103,10 @@ html.dark {
   --neg-soft: rgba(234, 134, 149, 0.12);
   --warn: #e2b561;
   --warn-soft: rgba(226, 181, 97, 0.12);
+
+  --scrim: rgba(0, 0, 0, 0.68);
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-overlay: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
 
 html {
@@ -113,6 +122,30 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   transition: background-color 180ms ease, color 180ms ease;
+}
+
+/* 유틸리티 클래스가 이길 수 있도록 base 레이어에 둔다. */
+@layer base {
+  /* 일본어 원제는 일본어 자형으로, 한국어는 낱말 단위로 줄바꿈한다. */
+  body {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  :lang(ja) {
+    word-break: normal;
+    line-break: strict;
+  }
+
+  /* 마우스로 누를 때는 숨기고 키보드로 이동할 때만 보이는 포커스 표시 */
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline-offset: 0;
+  }
 }
 
 .font-display {
@@ -156,4 +189,17 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 
 .ed-fade-in {
   animation: edFadeIn 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
