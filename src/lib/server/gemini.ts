@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
+import { createArrayItemReader } from "@/lib/json-stream";
 import { PublicError } from "@/lib/server/errors";
 
 const MODEL = "gemini-3.8-flash";
@@ -36,44 +37,144 @@ function toGeminiError(err: unknown): PublicError {
   );
 }
 
-/**
- * JSON 스키마 응답을 받아 검증까지 마친 값을 돌려준다.
- * 형식이 어긋난 응답은 한 번만 다시 요청한다.
- */
-export async function requestGeminiJson<T>(params: {
+interface GeminiJsonParams<T> {
   apiKey: string;
   systemInstruction: string;
   input: string;
   jsonSchema: object;
   validator: z.ZodType<T>;
-}): Promise<T> {
-  const ai = new GoogleGenAI({ apiKey: params.apiKey });
+  /**
+   * 지정하면 답을 스트리밍으로 받으면서, 최상위 배열 `arrayKey`에서 지금까지
+   * 완성된 항목 전체를 넘긴다. 검증 전 값이고, 다시 요청하면 빈 배열부터 시작한다.
+   */
+  partial?: { arrayKey: string; onItems: (items: unknown[]) => void };
+}
+
+interface GeminiReply {
+  text: string;
+  outputTokens?: number;
+  thoughtTokens?: number;
+  /** 첫 글자가 올 때까지 걸린 시간. 스트리밍일 때만 있다. */
+  firstTextMs?: number;
+}
+
+async function requestReply<T>(
+  ai: GoogleGenAI,
+  params: GeminiJsonParams<T>
+): Promise<GeminiReply> {
+  const startedAt = Date.now();
+  const request = {
+    model: MODEL,
+    store: false,
+    system_instruction: params.systemInstruction,
+    input: params.input,
+    response_format: {
+      type: "text" as const,
+      mime_type: "application/json" as const,
+      schema: params.jsonSchema,
+    },
+  };
+
+  if (!params.partial) {
+    const interaction = await ai.interactions.create(request, {
+      timeout_ms: TIMEOUT_MS,
+    });
+    return {
+      text: interaction.output_text ?? "",
+      outputTokens: interaction.usage?.total_output_tokens,
+      thoughtTokens: interaction.usage?.total_thought_tokens,
+    };
+  }
+
+  const { arrayKey, onItems } = params.partial;
+  const readItems = createArrayItemReader(arrayKey);
+  const items: unknown[] = [];
+  const reply: GeminiReply = { text: "" };
+  onItems([]);
+
+  const events = await ai.interactions.create(
+    { ...request, stream: true },
+    { timeout_ms: TIMEOUT_MS }
+  );
+  for await (const event of events) {
+    if (event.event_type === "error") {
+      throw new Error(event.error?.message ?? "Gemini stream error");
+    }
+    if (event.event_type === "interaction.completed") {
+      reply.outputTokens = event.interaction.usage?.total_output_tokens;
+      reply.thoughtTokens = event.interaction.usage?.total_thought_tokens;
+    }
+    if (event.event_type !== "step.delta" || event.delta.type !== "text") {
+      continue;
+    }
+    reply.firstTextMs ??= Date.now() - startedAt;
+    reply.text += event.delta.text;
+    const completed = readItems(event.delta.text);
+    if (completed.length > 0) {
+      items.push(...completed);
+      onItems([...items]);
+    }
+  }
+  return reply;
+}
+
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}초`;
+}
+
+/**
+ * JSON 스키마 응답을 받아 검증까지 마친 값을 돌려준다.
+ * 형식이 어긋난 응답은 한 번만 다시 요청한다.
+ */
+export async function requestGeminiJson<T>(
+  params: GeminiJsonParams<T>
+): Promise<T> {
+  // SDK는 서버가 바쁘면 알아서 여러 번 다시 보낸다. 실제로 나간 횟수를 센다.
+  let httpStatuses: Array<number | string> = [];
+  const ai = new GoogleGenAI({
+    apiKey: params.apiKey,
+    httpOptions: {
+      fetch: async (input, init) => {
+        try {
+          const res = await fetch(input, init);
+          httpStatuses.push(res.status);
+          return res;
+        } catch (err) {
+          httpStatuses.push("연결 실패");
+          throw err;
+        }
+      },
+    },
+  });
   let lastProblem: unknown;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    let text: string | undefined;
+    const startedAt = Date.now();
+    httpStatuses = [];
+    const describeCall = () =>
+      `${seconds(Date.now() - startedAt)} · HTTP ${httpStatuses.length}번 (${httpStatuses.join(", ")})`;
+
+    let reply: GeminiReply;
     try {
-      const interaction = await ai.interactions.create(
-        {
-          model: MODEL,
-          store: false,
-          system_instruction: params.systemInstruction,
-          input: params.input,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: params.jsonSchema,
-          },
-        },
-        { timeout_ms: TIMEOUT_MS }
-      );
-      text = interaction.output_text;
+      reply = await requestReply(ai, params);
     } catch (err) {
+      console.warn(`[gemini] 실패 ${describeCall()}`);
       throw toGeminiError(err);
     }
+    console.info(
+      [
+        `[gemini] ${describeCall()}`,
+        reply.firstTextMs !== undefined &&
+          `첫 글자 ${seconds(reply.firstTextMs)}`,
+        `출력 ${reply.outputTokens ?? "?"}토큰`,
+        `생각 ${reply.thoughtTokens ?? "?"}토큰`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    );
 
     try {
-      return params.validator.parse(JSON.parse(text ?? ""));
+      return params.validator.parse(JSON.parse(reply.text));
     } catch (err) {
       lastProblem = err;
       // 재시도도 호출 한 번이다. 사용량을 따질 수 있게 남긴다.

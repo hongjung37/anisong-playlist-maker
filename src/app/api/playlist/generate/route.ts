@@ -10,7 +10,10 @@ import { apiErrorResponse, toPublicMessage } from "@/lib/server/errors";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import { enrichTracksWithAniList } from "@/lib/anilist";
-import { generatePlaylistWithGemini } from "@/lib/gemini-curator";
+import {
+  generatePlaylistWithGemini,
+  toPreviewTrack,
+} from "@/lib/gemini-curator";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import {
   readUserData,
@@ -25,6 +28,7 @@ import type {
   GeneratedPlaylist,
   GenerationProgressState,
   PlaylistHistoryEntry,
+  PreviewTrack,
   StoredUserData,
 } from "@/types/playlist";
 
@@ -129,9 +133,13 @@ async function resolveGenerateContext(): Promise<GenerateContext> {
 async function runGeneratePipeline(
   input: z.infer<typeof RequestSchema>,
   context: GenerateContext,
-  emitProgress?: (progress: GenerationProgressState) => void
+  sendProgress?: (progress: GenerationProgressState) => void
 ): Promise<GeneratedPlaylist & { playlistHistory: PlaylistHistoryEntry[] }> {
-  emitProgress?.({
+  let previewTracks: PreviewTrack[] = [];
+  const emitProgress = (progress: GenerationProgressState) =>
+    sendProgress?.({ ...progress, previewTracks });
+
+  emitProgress({
     stage: "preparing",
     message: "취향 프로파일과 중복 제외 목록을 준비 중입니다",
     detail: `요청 곡 수 ${input.trackCount}곡 · 시드 ${input.seeds.length}개`,
@@ -168,11 +176,12 @@ async function runGeneratePipeline(
   ]);
   const manualKnownTracks = stored.manualKnownTracks ?? [];
 
-  emitProgress?.({
+  const curatingMessage = isAnimeOnly
+    ? "AI 큐레이터가 애니송 셋리를 선곡 중입니다"
+    : "AI 큐레이터가 선택된 씬의 셋리를 선곡 중입니다";
+  emitProgress({
     stage: "curating",
-    message: isAnimeOnly
-      ? "AI 큐레이터가 애니송 셋리를 선곡 중입니다"
-      : "AI 큐레이터가 선택된 씬의 셋리를 선곡 중입니다",
+    message: curatingMessage,
     detail:
       excludedRecentTracks.length > 0
         ? `최근 생성 ${excludedRecentTracks.length}곡 중복 제외 적용`
@@ -182,6 +191,7 @@ async function runGeneratePipeline(
     percent: 32,
   });
 
+  const curationStartedAt = Date.now();
   const playlist = await generatePlaylistWithGemini(
     {
       ...input,
@@ -193,10 +203,27 @@ async function runGeneratePipeline(
       userKnownKeys,
       extraKnownTracks: manualKnownTracks,
       watchedAnime,
+      onPreview: sendProgress
+        ? (tracks) => {
+            previewTracks = tracks;
+            const picked = Math.min(tracks.length, input.trackCount);
+            emitProgress({
+              stage: "curating",
+              message: curatingMessage,
+              detail:
+                excludedRecentTracks.length > 0
+                  ? `중복을 피하려고 몇 곡 더 고른 뒤 ${input.trackCount}곡으로 추립니다`
+                  : `${input.trackCount}곡 중 ${picked}곡을 골랐습니다`,
+              percent: 32 + Math.round((30 * picked) / input.trackCount),
+            });
+          }
+        : undefined,
     }
   );
+  const enrichmentStartedAt = Date.now();
+  previewTracks = playlist.tracks.map(toPreviewTrack);
 
-  emitProgress?.({
+  emitProgress({
     stage: "enriching_anilist",
     message: `${playlist.tracks.length}곡 선곡 완료 · 출처 커버와 YouTube 영상을 매칭 중입니다`,
     detail: playlist.title,
@@ -210,7 +237,7 @@ async function runGeneratePipeline(
 
   const aniListPromise = enrichTracksWithAniList(playlist.tracks).then(
     (res) => {
-      emitProgress?.({
+      emitProgress({
         stage: "enriching_youtube",
         message: "출처·커버 메타 매칭 완료 · YouTube 캐시/영상 확인 중입니다",
         detail: "재생 가능한 공식 음원 우선 매칭",
@@ -271,7 +298,8 @@ async function runGeneratePipeline(
     tracks: mergedTracks,
   };
 
-  emitProgress?.({
+  const savingStartedAt = Date.now();
+  emitProgress({
     stage: "saving",
     message: "셋리를 히스토리에 저장하는 중입니다",
     percent: 94,
@@ -282,6 +310,11 @@ async function runGeneratePipeline(
     accountKey,
     sourceRequest,
   });
+  const toSeconds = (from: number, to: number) =>
+    `${((to - from) / 1000).toFixed(1)}초`;
+  console.info(
+    `[generate] ${mergedTracks.length}곡 · 선곡 ${toSeconds(curationStartedAt, enrichmentStartedAt)} · 커버와 영상 ${toSeconds(enrichmentStartedAt, savingStartedAt)} · 저장 ${toSeconds(savingStartedAt, Date.now())}`
+  );
 
   return {
     ...finalPlaylist,

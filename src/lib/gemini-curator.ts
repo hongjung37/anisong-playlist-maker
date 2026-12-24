@@ -22,6 +22,7 @@ import type {
   PlaylistGenerateRequest,
   PlaylistTrack,
   PopularityLevel,
+  PreviewTrack,
   SceneDomain,
   ThemeType,
   VocaloidVocalMode,
@@ -671,6 +672,11 @@ ${sceneRules.join("\n")}
 9. 사용자 라이브러리(knownTracks)에 선택된 씬과 무관한 일반 영상이나 다른 장르 곡이 섞여 있더라도, 반드시 허용된 씬(${scenes.join(", ")})에 속하는 실존 곡만 선곡하세요.${crossoverRule}`;
 }
 
+export function toPreviewTrack(track: PlaylistTrack): PreviewTrack {
+  const { title, artist, animeTitle, themeLabel, setlistSection } = track;
+  return { title, artist, animeTitle, themeLabel, setlistSection };
+}
+
 export async function generatePlaylistWithGemini(
   input: PlaylistGenerateRequest,
   options?: {
@@ -678,6 +684,11 @@ export async function generatePlaylistWithGemini(
     userKnownKeys?: Set<string>;
     extraKnownTracks?: KnownTrackItem[];
     watchedAnime?: WatchedAnimeItem[];
+    /**
+     * AI가 곡을 하나 고를 때마다 지금까지 고른 곡 전체를 받는다. 여유분을 덜어 내기
+     * 전이라 최종 셋리와 다를 수 있고, 답을 다시 받으면 빈 목록으로 돌아간다.
+     */
+    onPreview?: (tracks: PreviewTrack[]) => void;
   }
 ): Promise<GeneratedPlaylist> {
   const scenes = normalizeScenes(input.scenes);
@@ -692,6 +703,7 @@ export async function generatePlaylistWithGemini(
 
   const excludedRecentTracks = options?.excludedRecentTracks ?? [];
   const userKnownKeys = options?.userKnownKeys ?? new Set<string>();
+  const onPreview = options?.onPreview;
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return generateFallbackPlaylist(input, options);
@@ -799,6 +811,20 @@ ${excludedBlock}${tasteContextBlock}${watchedContextBlock}`;
     input: userPrompt,
     jsonSchema: buildPlaylistJsonSchema(scenes, vocaloidVocalMode),
     validator: GeminiPlaylistSchema,
+    partial: onPreview && {
+      arrayKey: "tracks",
+      onItems: (items) => {
+        const valid = items.flatMap((item) => {
+          const result = TrackSchema.safeParse(item);
+          return result.success ? [result.data] : [];
+        });
+        onPreview(
+          hydrateTracks(valid)
+            .filter((t) => !isTrackExcluded(t, excludedRecentTracks))
+            .map(toPreviewTrack)
+        );
+      },
+    },
   });
   let hydrated = hydrateTracks(parsed.tracks, allKnownTracks, userKnownKeys);
 

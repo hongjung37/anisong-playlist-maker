@@ -226,11 +226,19 @@ export type GenerationStage =
   | "done"
   | "error";
 
+/** 생성이 끝나기 전에 먼저 보여 주는 곡. 영상과 커버는 아직 없다. */
+export type PreviewTrack = Pick<
+  PlaylistTrack,
+  "title" | "artist" | "animeTitle" | "themeLabel" | "setlistSection"
+>;
+
 export interface GenerationProgressState {
   stage: GenerationStage;
   message: string;
   detail?: string;
   percent: number;
+  /** 지금까지 고른 곡 전체. */
+  previewTracks?: PreviewTrack[];
 }
 
 export interface StoredUserData {
