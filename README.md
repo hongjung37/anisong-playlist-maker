@@ -4,7 +4,13 @@
 
 ---
 
+> **v2에서 달라진 점**: 셋리의 에너지 커브, 곡별 상세 카드와 연결 관계, 읽기 전용 공유 링크, SNS 이미지 카드, 키보드 편집, 여러 사람이 쓰는 공개 모드. 자세한 내용은 [v2 기능](#v2-기능)을 보세요.
+
+---
+
 ## 미리보기 (Screenshots)
+
+아래 화면은 v1 기준입니다.
 
 ### 셋리 워크스페이스 (라이트 모드)
 <img width="1024" alt="셋리 워크스페이스 (라이트 모드)" src="https://github.com/user-attachments/assets/e7dd8dde-721c-4035-a47b-6c60b7fc6c78" />
@@ -87,6 +93,31 @@
 
 ---
 
+## v2 기능
+
+### 셋리 흐름
+- 곡마다 커버를 에너지 높이에 세워 오프닝부터 앵콜까지를 한 그래프로 보여 줍니다. `에너지`와 `분위기`(밝음, 어두움)를 바꿔 볼 수 있습니다.
+- 값은 **음원 분석이 아니라 추정**입니다. Gemini가 매긴 `energy`가 있으면 그 값을, 없으면 `bpmVibe`의 BPM과 사운드 묘사로 계산합니다 (`src/lib/setlist-arc.ts`).
+- **흐름 다듬기**는 곡을 바꾸지 않고 순서만 커브에 맞춥니다. 되돌릴 수 있습니다.
+
+### 곡 상세 카드
+- 고른 이유, 원어와 로마자 표기(복사 버튼), 작곡가, 다음 곡으로 넘어가는 변화를 보여 줍니다.
+- 같은 아티스트, 작곡가, 작품, 계보로 이어지는 곡을 찾아 줍니다. 계보는 `src/lib/artist-lineage.ts`의 작은 사전에서 나오며, 확실한 관계만 담았습니다.
+
+### 공유
+- `공유`(단축키 `S`)에서 읽기 전용 링크 `/s/<id>`를 만듭니다. 만든 시점의 모습이 저장되고, 선곡 조건과 메모, 아는 곡 표시는 빠집니다. 만든 사람은 링크를 지울 수 있습니다.
+- 링크 미리보기 이미지는 `/s/<id>/opengraph-image`가 셋리마다 그립니다.
+- 이미지 카드는 가로(1200×630), 정사각(1080×1080), 세로(1080×1920) PNG로 저장합니다. 셋리를 공개하지 않아도 됩니다.
+- 공유받은 사람은 `가져와서 고치기`로 자기 보관함에 복사할 수 있습니다.
+
+### 키보드
+`J`/`K` 선택, `Enter` 상세, `P` 재생, `Shift+J/K` 옮기기, `R` 교체, `B` 아는 곡, `X` 빼기, `G` 보기 전환, `S` 공유, `?` 전체 목록. 한글 입력 상태에서도 동작합니다.
+
+### 공개 모드
+`NEXT_PUBLIC_APP_URL`이 실제 도메인이면 자동으로 켜집니다. 방문자별 데이터 분리, 요청 제한, 약한 비밀값 차단이 적용됩니다. 배포 전에 [배포 체크리스트](docs/deployment.md)를 따라 주세요.
+
+---
+
 ## 기술 스택
 
 - **Framework**: Next.js `16.4.6` (App Router, `cacheComponents`), React `19.3.0`, TypeScript `5`
@@ -102,7 +133,9 @@
 ```text
 src/
 ├── app/
-│   ├── page.tsx                              # 메인 워크스페이스 (헤더, 쿼터 배지, NDJSON 스트림 수신)
+│   ├── page.tsx                              # 메인 워크스페이스 (헤더, NDJSON 스트림 수신)
+│   ├── s/[id]/                               # 읽기 전용 공유 페이지와 OG 이미지
+│   ├── error.tsx, global-error.tsx, not-found.tsx
 │   └── api/
 │       ├── anilist/user/route.ts             # AniList 공개 시청 목록 조회 및 닉네임 저장
 │       ├── anime/search/route.ts             # AniList 작품 자동완성 검색
@@ -113,6 +146,9 @@ src/
 │       ├── export/
 │       │   ├── youtube/route.ts              # YouTube/YT Music 플레이리스트 생성
 │       │   └── spotify/route.ts              # Spotify 플레이리스트 생성
+│       ├── share/                            # 공유 링크 생성/삭제/가져오기
+│       ├── card/route.ts                     # 셋리 → PNG 이미지 카드
+│       ├── health/route.ts                   # 배포 점검
 │       ├── playlist/
 │       │   ├── generate/route.ts             # AI 플레이리스트 생성 (NDJSON 스트리밍/JSON)
 │       │   ├── reroll/route.ts               # 단일 트랙 교체
@@ -132,10 +168,20 @@ src/
 │   ├── AniListSeedImporter.tsx               # AniList 공개 시청 목록 시드 선택기
 │   ├── TasteProfilePanel.tsx                 # YouTube 라이브러리 선택, DNA 요약, 아는 곡 비중
 │   ├── PlaylistWorkspace.tsx                 # 섹션 헤더, 드래그 정렬, 교체/확장, 플랫폼 내보내기
+│   ├── SetlistArcChart.tsx                   # 에너지/분위기 커브
+│   ├── TrackDetail.tsx                       # 곡 상세와 연결 관계
+│   ├── ShareDialog.tsx, SharedSetlist.tsx    # 공유 창과 공유 페이지 본문
+│   ├── ui/Dialog.tsx                         # 포커스를 가두는 공통 창
 │   ├── PlaylistPlayer.tsx                    # YouTube IFrame 순차 재생 및 폴백 플레이어
 │   ├── YouTubeQuotaBadge.tsx                 # 헤더용 YouTube API 일일 쿼터 상태 팝오버
 │   └── SetupModal.tsx                        # 환경 변수 및 OAuth 리디렉션 URI 설정 가이드
 ├── lib/
+│   ├── storage/                              # DocumentRepository와 JSON/메모리 구현
+│   ├── server/                               # 배포 모드, 요청 제한, 오류 응답, Gemini 호출
+│   ├── card/                                 # 이미지 카드 렌더러
+│   ├── setlist-arc.ts                        # 에너지 추정, 섹션, 순서 다듬기
+│   ├── track-connections.ts, artist-lineage.ts
+│   ├── share.ts                              # 공유본 정리, ID, 삭제 권한
 │   ├── anilist.ts                            # AniList GraphQL 검색 및 사용자 시청 목록 클라이언트
 │   ├── gemini-curator.ts                     # Gemini 큐레이션/교체/확장 프롬프트 및 폴백 카탈로그
 │   ├── taste-profiler.ts                     # Gemini 취향 DNA 분석기
@@ -152,7 +198,7 @@ src/
     └── playlist.ts                           # 공통 도메인 타입 정의
 ```
 
-> **참고**: 런타임에 생성·갱신되는 사용자 상태, 본 작품 보관함, 영상 캐시, 쿼터 추적 데이터는 프로젝트 루트의 `.data/` 디렉터리에 저장되며 `.gitignore`에 의해 Git 추적에서 제외됩니다. 라이브러리 확장 설계 메모는 [docs/library-expansion-notes.md](docs/library-expansion-notes.md)를 참고하세요.
+> **참고**: 런타임에 생성·갱신되는 사용자 상태, 본 작품 보관함, 영상 캐시, 쿼터 추적 데이터는 프로젝트 루트의 `.data/` 디렉터리에 저장되며 `.gitignore`에 의해 Git 추적에서 제외됩니다. 저장소 구조와 DB 전환 방법은 [docs/storage-and-migration.md](docs/storage-and-migration.md), 라이브러리 확장 설계 메모는 [docs/library-expansion-notes.md](docs/library-expansion-notes.md)를 참고하세요.
 
 ---
 
@@ -175,6 +221,8 @@ Windows PowerShell에서는 `Copy-Item .env.example .env.local`을 사용할 수
 - `npm run build`: 프로덕션 빌드
 - `npm run start`: 프로덕션 서버 실행
 - `npm run lint`: ESLint 검사
+- `npm run typecheck`: 타입 검사
+- `npm run check`: 타입, 린트, 테스트, 빌드를 한 번에 실행
 - `npm test`: Vitest 단위 테스트 실행 (`npm run test:watch`로 감시 모드)
 
 ### 3. 환경 변수 설정 (`.env.local`)
@@ -188,4 +236,5 @@ Windows PowerShell에서는 `Copy-Item .env.example .env.local`을 사용할 수
 - `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET`: [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)에서 앱 생성
   - Redirect URI: `http://localhost:3000/api/auth/spotify/callback` (Spotify 정책상 루프백 IP가 필요한 경우 `http://127.0.0.1:3000/api/auth/spotify/callback` 등록 후 `NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000` 설정)
 - `NEXT_PUBLIC_APP_URL`: OAuth 리디렉션 URI 생성을 위한 앱 기본 URL (기본값 `http://localhost:3000`)
-- `AUTH_COOKIE_SECRET`: OAuth 세션 쿠키 AES-256-GCM 암호화용 임의 문자열 (32자 이상 권장)
+- `AUTH_COOKIE_SECRET`: OAuth 세션 쿠키 AES-256-GCM 암호화용 임의 문자열 (공개 모드에서는 32자 이상 필수)
+- `ANITUNE_MODE`, `ANITUNE_DATA_DIR`, `ANITUNE_STORAGE`, `ANITUNE_DAILY_AI_LIMIT`, `TRUSTED_PROXY_HOPS`: 공개 배포용. [docs/deployment.md](docs/deployment.md) 참고
