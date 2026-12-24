@@ -76,6 +76,8 @@ export async function requestGeminiJson<T>(params: {
       return params.validator.parse(JSON.parse(text ?? ""));
     } catch (err) {
       lastProblem = err;
+      // 재시도도 호출 한 번이다. 사용량을 따질 수 있게 남긴다.
+      console.warn(`[gemini] 형식에 맞지 않는 응답 (${attempt + 1}/2회)`);
     }
   }
 
