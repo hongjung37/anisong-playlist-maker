@@ -4,6 +4,23 @@
 
 ---
 
+## 미리보기 (Screenshots)
+
+### 셋리 워크스페이스 (라이트 모드)
+<img width="1024" alt="셋리 워크스페이스 (라이트 모드)" src="https://github.com/user-attachments/assets/e7dd8dde-721c-4035-a47b-6c60b7fc6c78" />
+
+| 선곡 조건 빌더 | 다크룸 모드 & 웹 플레이어 |
+| :---: | :---: |
+| <img width="500" alt="선곡 조건 빌더 (라이트 모드)" src="https://github.com/user-attachments/assets/4943fd1f-a0a2-4b8c-87d1-6a95a0d6e09e" /> | <img width="500" alt="다크룸 모드 및 풀 플레이어" src="https://github.com/user-attachments/assets/65658848-35a2-4395-8929-cca5360223d4" /> |
+| <sub>음악 씬 · 빠른 프리셋 · 시드 검색 · 분위기 · 트랙 수</sub> | <sub>다크룸 테마 · 시크바/볼륨 · 후보 영상 전환</sub> |
+
+| 커버 그리드 뷰 (다크룸) | 보관함 & 하단 도킹 플레이어 |
+| :---: | :---: |
+| <img width="500" alt="커버 그리드 뷰 (다크룸 모드)" src="https://github.com/user-attachments/assets/23c98da6-6e07-46ce-8081-0509c898a226" /> | <img width="500" alt="보관함 및 하단 도킹 미니 플레이어" src="https://github.com/user-attachments/assets/28f18ba2-1a2a-438a-acd4-bc4c53e6d1a1" /> |
+| <sub>작품 커버 월 · 트랙 필터 · 미니 플레이어 도킹</sub> | <sub>셋리 고정(핀) · 커스텀 프리셋 · 끊김 없는 재생</sub> |
+
+---
+
 ## 동작 흐름 (How It Works)
 
 ```text
