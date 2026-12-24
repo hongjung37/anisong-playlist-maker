@@ -5,7 +5,7 @@ import {
   writeSessionCookie,
   YOUTUBE_COOKIE_NAME,
 } from "@/lib/oauth";
-import { fetchExternal } from "@/lib/server/http";
+import { fetchExternal, readOAuthError } from "@/lib/server/http";
 
 export async function GET(request: NextRequest) {
   const origin = getAppOrigin(request);
@@ -47,6 +47,11 @@ export async function GET(request: NextRequest) {
   });
 
   if (!tokenRes?.ok) {
+    // redirect_uri_mismatch, invalid_client 같은 설정 실수를 여기서 알 수 있다.
+    console.error(
+      "[GET /api/auth/youtube/callback] 토큰 교환 실패:",
+      await readOAuthError(tokenRes)
+    );
     return NextResponse.redirect(`${origin}/?auth_error=youtube_token_failed`);
   }
 
@@ -72,6 +77,12 @@ export async function GET(request: NextRequest) {
       const ch = channelData.items?.[0];
       if (ch?.snippet?.title) channelName = ch.snippet.title;
       if (ch?.id) accountId = ch.id;
+    }
+    if (!accountId) {
+      console.warn(
+        "[GET /api/auth/youtube/callback] 채널을 확인하지 못했습니다:",
+        channelRes ? `HTTP ${channelRes.status}` : "응답 없음"
+      );
     }
   } catch {
     // Non-fatal; channel name stays default

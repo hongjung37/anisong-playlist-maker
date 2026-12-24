@@ -252,6 +252,64 @@ export class YouTubeApiError extends Error {
   }
 }
 
+/** 응답 본문에서 YouTube가 알려 준 오류 코드(quotaExceeded 등)를 꺼낸다. */
+function parseYouTubeErrorReason(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { errors?: Array<{ reason?: string }>; status?: string };
+    };
+    return parsed.error?.errors?.[0]?.reason ?? parsed.error?.status ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 저장 요청이 거절된 이유를 사용자가 할 일로 옮긴다.
+ * fatal이면 남은 곡도 같은 이유로 실패하므로 더 시도하지 않는다.
+ */
+export function explainYouTubeWriteError(
+  status: number | undefined,
+  body: string
+): { reason: string; message: string; fatal: boolean; quota: boolean } {
+  const reason = parseYouTubeErrorReason(body);
+  const fatal = (message: string, quota = false) => ({
+    reason,
+    message,
+    fatal: true,
+    quota,
+  });
+
+  if (/^(quotaExceeded|dailyLimitExceeded)$/i.test(reason)) {
+    return fatal("YouTube 하루 할당량이 끝났습니다.", true);
+  }
+  if (/^(youtubeSignupRequired|channelNotFound)$/i.test(reason)) {
+    return fatal(
+      "이 Google 계정에는 YouTube 채널이 없습니다. YouTube에서 채널을 만든 뒤 다시 시도해 주세요."
+    );
+  }
+  if (/^accessNotConfigured$/i.test(reason)) {
+    return fatal(
+      "Google 콘솔에서 YouTube Data API v3를 사용하도록 설정해 주세요."
+    );
+  }
+  if (/^insufficientPermissions$/i.test(reason)) {
+    return fatal(
+      "재생목록을 만들 권한이 없습니다. 계정을 다시 연결하면서 YouTube 권한을 허용해 주세요."
+    );
+  }
+  if (status === 401) {
+    return fatal("YouTube 로그인이 만료되었습니다. 계정을 다시 연결해 주세요.");
+  }
+  const message =
+    status === undefined
+      ? "YouTube가 응답하지 않았습니다."
+      : status === 404 && /^videoNotFound$/i.test(reason)
+        ? "영상이 삭제되었거나 비공개입니다."
+        : `YouTube가 요청을 거절했습니다 (${status}${reason ? ` ${reason}` : ""}).`;
+  return { reason, message, fatal: false, quota: false };
+}
+
 function buildAuthHeadersAndParams(
   params: URLSearchParams,
   auth: { accessToken?: string; apiKey?: string }
@@ -961,11 +1019,11 @@ export async function createYouTubePlaylist(params: {
   );
 
   if (!createRes?.ok) {
-    const errText = (await createRes?.text()) ?? "no response";
+    const errText = (await createRes?.text().catch(() => "")) ?? "no response";
+    const problem = explainYouTubeWriteError(createRes?.status, errText);
+    if (problem.quota) await markYouTubeQuotaExhausted();
     throw new PublicError(
-      createRes?.status === 403
-        ? "YouTube 하루 할당량이 끝났거나 계정에 재생목록을 만들 권한이 없습니다."
-        : `YouTube에 재생목록을 만들지 못했습니다 (${createRes?.status ?? "응답 없음"}). 잠시 뒤 다시 시도해 주세요.`,
+      `재생목록을 만들지 못했습니다. ${problem.message}`,
       { status: 502, cause: errText.slice(0, 500) }
     );
   }
@@ -973,6 +1031,7 @@ export async function createYouTubePlaylist(params: {
   const created = (await createRes.json()) as { id: string };
   const playlistId = created.id;
   const results: ExportTrackResult[] = [];
+  let stoppedBy: string | null = null;
 
   for (const resolved of resolvedTracks) {
     const { track, videoId, matchedTitle } = resolved;
@@ -984,6 +1043,17 @@ export async function createYouTubePlaylist(params: {
         artist: track.artist,
         status: "not_found",
         reason: "YouTube 검색 결과를 찾지 못했습니다.",
+      });
+      continue;
+    }
+
+    if (stoppedBy) {
+      results.push({
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        status: "failed",
+        reason: stoppedBy,
       });
       continue;
     }
@@ -1011,18 +1081,20 @@ export async function createYouTubePlaylist(params: {
 
     // 한 곡이 실패해도 멈추지 않는다. 이미 만든 재생목록의 링크를 잃으면 안 된다.
     if (!insertRes?.ok) {
+      const errText = (await insertRes?.text().catch(() => "")) ?? "";
+      const problem = explainYouTubeWriteError(insertRes?.status, errText);
       console.warn(
-        `[YouTube playlistItems.insert] HTTP ${insertRes?.status}:`,
-        (await insertRes?.text())?.slice(0, 200)
+        `[YouTube playlistItems.insert] HTTP ${insertRes?.status ?? "응답 없음"} ${problem.reason} (${videoId}):`,
+        errText.slice(0, 200)
       );
+      if (problem.quota) await markYouTubeQuotaExhausted();
+      if (problem.fatal) stoppedBy = problem.message;
       results.push({
         trackId: track.id,
         title: track.title,
         artist: track.artist,
         status: "failed",
-        reason: insertRes
-          ? `YouTube가 추가를 거부했습니다 (${insertRes.status})`
-          : "YouTube가 응답하지 않았습니다",
+        reason: problem.message,
       });
       continue;
     }

@@ -5,7 +5,7 @@ import {
   canIssueSessions,
   shouldUseSecureCookies,
 } from "@/lib/server/deployment";
-import { fetchExternal } from "@/lib/server/http";
+import { fetchExternal, readOAuthError } from "@/lib/server/http";
 
 export interface OAuthSession {
   accessToken: string;
@@ -160,6 +160,7 @@ export async function getValidYouTubeSession(): Promise<OAuthSession | null> {
   });
 
   if (!res?.ok) {
+    console.warn("[auth] YouTube 로그인 갱신 실패:", await readOAuthError(res));
     // 상대 서버의 일시 장애로 로그아웃시키지 않는다. 토큰이 거절됐을 때만 지운다.
     if (res && (res.status === 400 || res.status === 401)) {
       await clearSessionCookie(YOUTUBE_COOKIE_NAME);

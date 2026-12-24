@@ -1078,7 +1078,7 @@ function SetlistEditor({
             {exportResult.results.some((r) => r.status !== "added") && (
               <div className="mt-2.5 space-y-1 border-t border-pos/20 pt-2 text-xs text-ink-soft">
                 <div className="font-semibold text-warn">
-                  찾지 못한 트랙 (
+                  저장하지 못한 곡 (
                   {exportResult.totalCount - exportResult.addedCount}곡)
                 </div>
                 {exportResult.results
