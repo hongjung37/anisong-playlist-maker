@@ -20,6 +20,28 @@ function errorStatus(err: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
+/**
+ * 스트리밍 도중의 오류는 HTTP 200 안에서 이벤트로 오고 상태 코드 대신
+ * snake_case 코드만 담는다. 안내 문구가 갈리는 코드만 상태로 옮긴다.
+ */
+const STREAM_ERROR_STATUS = new Map<string, number>([
+  ["authentication", 401],
+  ["unauthorized", 401],
+  ["permission_denied", 403],
+  ["forbidden", 403],
+  ["rate_limit_exceeded", 429],
+  ["quota_exceeded", 429],
+  ["too_many_requests", 429],
+]);
+
+function toStreamError(error?: { code?: string; message?: string }): Error {
+  const code = error?.code ?? "";
+  return Object.assign(new Error(error?.message ?? "Gemini stream error"), {
+    code,
+    status: STREAM_ERROR_STATUS.get(code),
+  });
+}
+
 function toGeminiError(err: unknown): PublicError {
   const status = errorStatus(err);
   if (status === 429) {
@@ -102,7 +124,7 @@ async function requestReply<T>(
   );
   for await (const event of events) {
     if (event.event_type === "error") {
-      throw new Error(event.error?.message ?? "Gemini stream error");
+      throw toStreamError(event.error);
     }
     if (event.event_type === "interaction.completed") {
       reply.outputTokens = event.interaction.usage?.total_output_tokens;

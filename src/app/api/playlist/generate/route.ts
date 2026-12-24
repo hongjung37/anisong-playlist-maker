@@ -353,7 +353,13 @@ export async function POST(request: NextRequest) {
       async start(controller) {
         const sendEvent = (payload: unknown) => {
           if (clientGone) return;
-          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+          const line = encoder.encode(`${JSON.stringify(payload)}\n`);
+          try {
+            controller.enqueue(line);
+          } catch {
+            // 보내지 못해도 생성과 저장은 계속한다.
+            clientGone = true;
+          }
         };
 
         try {
@@ -383,7 +389,13 @@ export async function POST(request: NextRequest) {
             ),
           });
         } finally {
-          if (!clientGone) controller.close();
+          if (!clientGone) {
+            try {
+              controller.close();
+            } catch {
+              // 이미 닫힌 스트림
+            }
+          }
         }
       },
       cancel() {

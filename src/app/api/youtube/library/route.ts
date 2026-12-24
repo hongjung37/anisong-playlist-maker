@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { apiErrorResponse } from "@/lib/server/errors";
+import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { readJsonBody } from "@/lib/server/request";
 import { getValidYouTubeSession } from "@/lib/oauth";
 import {
@@ -20,7 +21,7 @@ const FetchTracksSchema = z.object({
     .max(10),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const session = await getValidYouTubeSession();
   if (!session) {
     return NextResponse.json(
@@ -30,6 +31,7 @@ export async function GET() {
   }
 
   try {
+    enforceRateLimit(request.headers, "library");
     const playlists = await listUserYouTubePlaylists(session.accessToken);
     return NextResponse.json({ playlists });
   } catch (err) {
@@ -51,6 +53,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    enforceRateLimit(request.headers, "library");
     const body = await readJsonBody(request);
     const parsed = FetchTracksSchema.safeParse(body);
     if (!parsed.success) {

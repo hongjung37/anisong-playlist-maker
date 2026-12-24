@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { isGenericOriginLabel } from "@/lib/platform-links";
+import { isPublicDeployment } from "@/lib/server/deployment";
 import { PublicError } from "@/lib/server/errors";
 import { fetchExternal } from "@/lib/server/http";
 import {
@@ -869,12 +870,17 @@ export async function enrichTracksWithYouTube(
       return track;
     }
 
-    const match = {
-      videoId: knownId,
-      candidateVideoIds: [knownId],
-      title: track.title,
-    };
-    toSaveToCache.push({ track, match });
+    // 보관함의 영상 ID는 방문자가 보낸 값이다. 공개 서버에서는 본인 셋리에만 쓴다.
+    if (!isPublicDeployment()) {
+      toSaveToCache.push({
+        track,
+        match: {
+          videoId: knownId,
+          candidateVideoIds: [knownId],
+          title: track.title,
+        },
+      });
+    }
     return {
       ...track,
       youtubeVideoId: knownId,

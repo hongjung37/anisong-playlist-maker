@@ -495,11 +495,21 @@ export default function HomePage() {
     }
   };
 
+  // 만드는 중에도 월드컵 결과 화면에서는 생성을 다시 누를 수 있다.
+  const generatingRef = useRef(false);
+
   const handleGenerate = async (request: PlaylistGenerateRequest) => {
-    stateRequestRef.current += 1;
-    setStateStatus("ready");
     setBuilderDrawerOpen(false);
     setActiveView("setlist");
+    if (generatingRef.current) {
+      showToast({
+        message: "이미 셋리를 만들고 있습니다. 끝난 뒤 다시 시도해 주세요.",
+      });
+      return;
+    }
+    generatingRef.current = true;
+    stateRequestRef.current += 1;
+    setStateStatus("ready");
     setLoading(true);
     setGenerationProgress({
       stage: "preparing",
@@ -596,6 +606,7 @@ export default function HomePage() {
         err instanceof Error ? err.message : "요청 처리 중 오류가 발생했습니다."
       );
     } finally {
+      generatingRef.current = false;
       setLoading(false);
       setGenerationProgress(null);
       window.dispatchEvent(new Event("anitune:quota-updated"));

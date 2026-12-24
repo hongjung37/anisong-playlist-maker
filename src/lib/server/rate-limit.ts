@@ -18,6 +18,7 @@ export const RATE_LIMITS = {
   share: { name: "share", limit: 30, windowMs: HOUR },
   card: { name: "card", limit: 60, windowMs: 10 * MINUTE },
   resolve: { name: "resolve", limit: 120, windowMs: HOUR },
+  library: { name: "library", limit: 30, windowMs: HOUR },
   search: { name: "search", limit: 60, windowMs: MINUTE },
   write: { name: "write", limit: 240, windowMs: 10 * MINUTE },
 } satisfies Record<string, RateLimitRule>;

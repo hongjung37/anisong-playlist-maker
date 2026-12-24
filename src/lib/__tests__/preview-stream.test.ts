@@ -146,6 +146,24 @@ describe("setlist preview", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["rate_limit_exceeded", 503, "한꺼번에 몰렸습니다"],
+    ["permission_denied", 502, "GEMINI_API_KEY"],
+    ["api_error", 502, "제때 답하지 않았습니다"],
+  ])("explains a %s event in the stream", async (code, status, message) => {
+    create.mockResolvedValueOnce(
+      (async function* () {
+        yield { event_type: "error", error: { code, message: "raw" } };
+      })()
+    );
+    await expect(
+      generatePlaylistWithGemini(request, { onPreview: () => {} })
+    ).rejects.toMatchObject({
+      status,
+      message: expect.stringContaining(message),
+    });
+  });
+
   it("does not stream when nobody is watching", async () => {
     create.mockResolvedValueOnce({ output_text: reply(["가나"]) });
     await generatePlaylistWithGemini(request);

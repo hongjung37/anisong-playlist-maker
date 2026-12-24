@@ -86,7 +86,7 @@
   - 드래그 앤 드롭 및 위/아래 버튼 순서 조정, 트랙 삭제
   - **개별 곡 교체 (`/api/playlist/reroll`)**: 마음에 들지 않는 한 곡만 기존 곡과 겹치지 않게 리롤
   - **셋리 확장 (`/api/playlist/extend`)**: 모자란 섹션에 맞춰 5곡을 만들어 오프닝 → 앵콜 흐름 안에 끼워 넣음 (섹션이 뒤섞인 예전 셋리는 맨 뒤에 이어 붙임)
-  - **커스텀 프리셋 & 히스토리 (`/api/user/state`)**: 계정 키별 마지막 플리, 히스토리(최대 10개), 커스텀 프리셋, 수동 아는 곡을 `.data/users/*.json`에 직렬화 저장
+  - **커스텀 프리셋 & 히스토리 (`/api/user/state`)**: 계정 키별 마지막 플리, 히스토리(고정한 셋리 제외 최대 50개), 커스텀 프리셋, 수동 아는 곡을 `.data/users/*.json`에 직렬화 저장
 - **YouTube Music & Spotify 내보내기 (`/api/export/youtube`, `/api/export/spotify`)**:
   - YouTube 내보내기는 동시성 제한(4) 병렬 검색 + 신규 매칭 캐시 반영 후 플레이리스트에 순서대로 삽입해 `music.youtube.com/playlist?list=...` 링크 즉시 반환.
   - 텍스트 복사, `.m3u8`, `.json` 파일 다운로드 지원.
