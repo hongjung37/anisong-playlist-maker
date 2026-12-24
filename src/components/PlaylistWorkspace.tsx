@@ -19,6 +19,7 @@ import {
   Shuffle,
   SlidersHorizontal,
   TrendingUp,
+  Undo2,
   X,
   XCircle,
 } from "lucide-react";
@@ -30,12 +31,18 @@ import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
 import { SetlistArcChart } from "@/components/SetlistArcChart";
 import {
   arrangeByArc,
+  captureOrder,
   insertByArc,
   keepSectionsInPlace,
   moveTrack,
+  restoreOrder,
 } from "@/lib/setlist-arc";
 import { shouldIgnoreShortcut } from "@/lib/shortcuts";
-import { getVisibleTrackEntries, shuffleTracks } from "@/lib/playlist-utils";
+import {
+  getVisibleTrackEntries,
+  replaceTrack,
+  shuffleTracks,
+} from "@/lib/playlist-utils";
 import type {
   AuthStatus,
   GeneratedPlaylist,
@@ -44,6 +51,7 @@ import type {
   PlaylistGenerateRequest,
   PlaylistTrack,
   ThemeType,
+  TrackPosition,
 } from "@/types/playlist";
 
 const THEME_FILTER_LABELS: Partial<Record<ThemeType, string>> = {
@@ -235,11 +243,29 @@ function SetlistEditor({
     }
   };
 
-  /** 되돌리기를 붙인 순서 변경. 셔플과 흐름 다듬기가 함께 쓴다. */
-  const replaceOrder = (tracks: PlaylistTrack[], message: string) => {
-    const previous = playlist;
-    onUpdatePlaylist({ ...playlist, tracks });
-    onNotify?.({ message, onUndo: () => onUpdatePlaylist(previous) });
+  /**
+   * 되돌리기를 붙인 순서 변경. 셔플과 흐름 다듬기가 함께 쓴다.
+   * 되돌릴 때는 그 사이 찾은 영상 같은 변경을 지우지 않도록 순서만 돌려놓는다.
+   */
+  const replaceOrder = (
+    tracks: PlaylistTrack[],
+    message: string,
+    orderBeforeArrange: TrackPosition[] | undefined
+  ) => {
+    const previousOrder = captureOrder(playlist.tracks);
+    const previousSaved = playlist.orderBeforeArrange;
+    onUpdatePlaylist({ ...playlist, tracks, orderBeforeArrange });
+    onNotify?.({
+      message,
+      onUndo: () => {
+        const latest = latestPlaylistRef.current;
+        onUpdatePlaylist({
+          ...latest,
+          tracks: restoreOrder(latest.tracks, previousOrder),
+          orderBeforeArrange: previousSaved,
+        });
+      },
+    });
   };
 
   const handleArrange = () => {
@@ -253,7 +279,20 @@ function SetlistEditor({
       onNotify?.({ message: "이미 흐름에 맞게 정렬되어 있습니다." });
       return;
     }
-    replaceOrder(arranged, "오프닝에서 앵콜까지 순서를 다듬었습니다.");
+    replaceOrder(
+      arranged,
+      "오프닝에서 앵콜까지 순서를 다듬었습니다.",
+      captureOrder(playlist.tracks)
+    );
+  };
+
+  const handleRestoreOrder = () => {
+    if (!playlist.orderBeforeArrange) return;
+    replaceOrder(
+      restoreOrder(playlist.tracks, playlist.orderBeforeArrange),
+      "흐름을 다듬기 전 순서로 되돌렸습니다.",
+      undefined
+    );
   };
 
   /** 곡을 선택하고, 그 행이 화면에 보이도록 옮긴다. */
@@ -303,12 +342,7 @@ function SetlistEditor({
 
       const replacement = data.track;
       const current = latestPlaylistRef.current;
-      onUpdatePlaylist({
-        ...current,
-        tracks: current.tracks.map((t) =>
-          t.id === track.id ? replacement : t
-        ),
-      });
+      onUpdatePlaylist(replaceTrack(current, track.id, replacement));
       setSelectedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       setExpandedTrackId((prev) => (prev === track.id ? replacement.id : prev));
       if (wasActive) {
@@ -318,12 +352,7 @@ function SetlistEditor({
         message: `「${track.title}」 → 「${replacement.title}」 교체됨`,
         onUndo: () => {
           const latest = latestPlaylistRef.current;
-          onUpdatePlaylist({
-            ...latest,
-            tracks: latest.tracks.map((t) =>
-              t.id === replacement.id ? track : t
-            ),
-          });
+          onUpdatePlaylist(replaceTrack(latest, replacement.id, track));
           if (wasActive) {
             onReplaceActiveTrack(track.id);
           }
@@ -633,7 +662,8 @@ function SetlistEditor({
         playlist.tracks,
         shuffleTracks(playlist.tracks, effectiveActiveTrackId)
       ),
-      "순서를 섞었습니다."
+      "순서를 섞었습니다.",
+      playlist.orderBeforeArrange
     );
   };
 
@@ -1142,6 +1172,17 @@ function SetlistEditor({
                     <TrendingUp className="h-3.5 w-3.5" />
                     흐름 다듬기
                   </button>
+                  {playlist.orderBeforeArrange && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreOrder}
+                      title="흐름을 다듬기 전 순서로 되돌립니다"
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                      다듬기 전으로
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowArc(false)}

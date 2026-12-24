@@ -72,6 +72,10 @@ export const GeneratedPlaylistSchema = z.object({
   scenes: z.array(SceneSchema).max(3).optional(),
   sourceRequest: SourceRequestSchema.optional(),
   tracks: z.array(PlaylistTrackSchema).max(MAX_SETLIST_TRACKS),
+  orderBeforeArrange: z
+    .array(z.object({ id: text(80).min(1), section: text(40).optional() }))
+    .max(MAX_SETLIST_TRACKS)
+    .optional(),
 }) as unknown as z.ZodType<GeneratedPlaylist>;
 
 export const HistoryEntrySchema = z.object({

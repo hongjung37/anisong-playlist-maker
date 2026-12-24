@@ -1,5 +1,5 @@
 import { withRo } from "@/lib/josa";
-import type { PlaylistTrack } from "@/types/playlist";
+import type { PlaylistTrack, TrackPosition } from "@/types/playlist";
 
 /**
  * 셋리의 흐름을 숫자로 바꾸는 계산. 화면·공유 페이지·이미지 카드가 같은 값을 쓰도록
@@ -581,4 +581,31 @@ export function keepSectionsInPlace(
     ...track,
     setlistSection: original[i]?.setlistSection,
   }));
+}
+
+/** 지금 순서를 나중에 되돌릴 수 있게 적어 둔다. */
+export function captureOrder(tracks: PlaylistTrack[]): TrackPosition[] {
+  return tracks.map(({ id, setlistSection }) => ({
+    id,
+    section: setlistSection,
+  }));
+}
+
+/**
+ * 적어 둔 순서로 되돌린다. 곡 정보는 지금 것을 쓰고, 그 사이 지운 곡은 건너뛰며
+ * 새로 넣은 곡은 되돌린 순서에서 어울리는 자리에 다시 끼워 넣는다.
+ */
+export function restoreOrder(
+  tracks: PlaylistTrack[],
+  order: TrackPosition[]
+): PlaylistTrack[] {
+  const remaining = [...tracks];
+  const restored: PlaylistTrack[] = [];
+  for (const { id, section } of order) {
+    const at = remaining.findIndex((track) => track.id === id);
+    if (at < 0) continue;
+    const [track] = remaining.splice(at, 1);
+    restored.push({ ...track, setlistSection: section });
+  }
+  return remaining.length > 0 ? insertByArc(restored, remaining) : restored;
 }

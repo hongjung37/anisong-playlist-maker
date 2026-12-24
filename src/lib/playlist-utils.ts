@@ -1,4 +1,4 @@
-import type { PlaylistTrack } from "@/types/playlist";
+import type { GeneratedPlaylist, PlaylistTrack } from "@/types/playlist";
 
 /**
  * Shuffles tracks using Fisher-Yates.
@@ -41,6 +41,23 @@ export function shuffleTracks(
   }
 
   return pinnedIndex >= 0 ? [tracks[pinnedIndex], ...pool] : pool;
+}
+
+/** 곡 하나를 같은 자리에서 바꾼다. 적어 둔 원래 순서도 새 곡을 가리키게 한다. */
+export function replaceTrack(
+  playlist: GeneratedPlaylist,
+  trackId: string,
+  replacement: PlaylistTrack
+): GeneratedPlaylist {
+  return {
+    ...playlist,
+    tracks: playlist.tracks.map((track) =>
+      track.id === trackId ? replacement : track
+    ),
+    orderBeforeArrange: playlist.orderBeforeArrange?.map((position) =>
+      position.id === trackId ? { ...position, id: replacement.id } : position
+    ),
+  };
 }
 
 /** 재생 영상이 정해졌거나, 찾지 못했다는 결과. */

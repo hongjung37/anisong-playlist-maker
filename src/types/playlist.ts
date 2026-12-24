@@ -154,6 +154,14 @@ export interface GeneratedPlaylist {
   scenes?: SceneDomain[];
   sourceRequest?: Omit<PlaylistGenerateRequest, "tasteProfile">;
   tracks: PlaylistTrack[];
+  /** 흐름 다듬기를 누르기 직전의 순서. 되돌리고 나면 비운다. */
+  orderBeforeArrange?: TrackPosition[];
+}
+
+/** 순서를 되돌릴 때 쓰는 곡 하나의 자리. */
+export interface TrackPosition {
+  id: string;
+  section?: string;
 }
 
 export interface ExportTrackResult {
