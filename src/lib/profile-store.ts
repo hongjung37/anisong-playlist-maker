@@ -6,6 +6,7 @@ import type {
   CustomPreset,
   GeneratedPlaylist,
   KnownTrackItem,
+  PlaylistGenerateRequest,
   PlaylistHistoryEntry,
   StoredUserData,
   TasteProfile,
@@ -137,9 +138,38 @@ export async function saveUserTasteProfile(
   });
 }
 
+export const MAX_UNPINNED_HISTORY = 50;
+
+export async function hasOtherAccountFiles(
+  currentKey: string
+): Promise<boolean> {
+  try {
+    const files = await fs.readdir(getDataRoot());
+    const ownFile = `${sanitizeKey(currentKey)}.json`;
+    return files.some((name) => name.endsWith(".json") && name !== ownFile);
+  } catch {
+    return false;
+  }
+}
+
+function capPlaylistHistory(
+  history: PlaylistHistoryEntry[]
+): PlaylistHistoryEntry[] {
+  let unpinnedSeen = 0;
+  return history.filter((entry) => {
+    if (entry.pinned) return true;
+    unpinnedSeen += 1;
+    return unpinnedSeen <= MAX_UNPINNED_HISTORY;
+  });
+}
+
 export async function saveUserLastPlaylist(
   playlist: GeneratedPlaylist | null,
-  options?: { appendHistory?: boolean; accountKey?: string }
+  options?: {
+    appendHistory?: boolean;
+    accountKey?: string;
+    sourceRequest?: Omit<PlaylistGenerateRequest, "tasteProfile">;
+  }
 ): Promise<StoredUserData> {
   const key = options?.accountKey ?? (await resolveUserAccountKey());
   return enqueueAccountMutation(key, async () => {
@@ -153,15 +183,65 @@ export async function saveUserLastPlaylist(
         title: playlist.title,
         trackCount: playlist.tracks.length,
         mode: playlist.mode,
+        ...(options.sourceRequest || playlist.sourceRequest
+          ? { request: options.sourceRequest ?? playlist.sourceRequest }
+          : {}),
         playlist,
       };
-      nextHistory = [entry, ...current.playlistHistory].slice(0, 10);
+      nextHistory = capPlaylistHistory([entry, ...current.playlistHistory]);
     }
 
     return writeUserData({
       ...current,
       lastPlaylist: playlist,
       playlistHistory: nextHistory,
+    });
+  });
+}
+
+export async function toggleUserPlaylistHistoryPin(
+  entryId: string,
+  pinned?: boolean,
+  accountKey?: string
+): Promise<StoredUserData> {
+  const key = accountKey ?? (await resolveUserAccountKey());
+  return enqueueAccountMutation(key, async () => {
+    const current = await readUserData(key);
+    let found = false;
+    const nextHistory = current.playlistHistory.map((entry) => {
+      if (entry.id !== entryId) return entry;
+      found = true;
+      return {
+        ...entry,
+        pinned: typeof pinned === "boolean" ? pinned : !entry.pinned,
+      };
+    });
+    if (!found) return current;
+    return writeUserData({
+      ...current,
+      playlistHistory: nextHistory,
+    });
+  });
+}
+
+export async function restoreUserPlaylistHistoryEntry(
+  entry: PlaylistHistoryEntry,
+  index?: number,
+  accountKey?: string
+): Promise<StoredUserData> {
+  const key = accountKey ?? (await resolveUserAccountKey());
+  return enqueueAccountMutation(key, async () => {
+    const current = await readUserData(key);
+    const filtered = current.playlistHistory.filter((item) => item.id !== entry.id);
+    const insertAt =
+      typeof index === "number" && index >= 0 && index <= filtered.length
+        ? index
+        : 0;
+    const nextHistory = [...filtered];
+    nextHistory.splice(insertAt, 0, entry);
+    return writeUserData({
+      ...current,
+      playlistHistory: capPlaylistHistory(nextHistory),
     });
   });
 }

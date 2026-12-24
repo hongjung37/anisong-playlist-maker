@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  hasOtherAccountFiles,
   readUserData,
   removeUserPlaylistHistoryEntry,
   resolveUserAccountKey,
+  restoreUserPlaylistHistoryEntry,
   saveUserAniListUsername,
   saveUserCustomPresets,
   saveUserLastPlaylist,
   saveUserTasteProfile,
+  toggleUserPlaylistHistoryPin,
 } from "@/lib/profile-store";
 import type {
   CustomPreset,
   GeneratedPlaylist,
+  PlaylistHistoryEntry,
   TasteProfile,
 } from "@/types/playlist";
 
@@ -22,10 +26,31 @@ const PutStateSchema = z.object({
   anilistUsername: z.string().nullable().optional(),
 });
 
+const PatchStateSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("togglePin"),
+    id: z.string().min(1),
+    pinned: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("restoreHistoryEntry"),
+    entry: z.any(),
+    index: z.number().int().min(0).optional(),
+  }),
+]);
+
 export async function GET() {
   try {
-    const data = await readUserData();
-    return NextResponse.json(data);
+    const accountKey = await resolveUserAccountKey();
+    const data = await readUserData(accountKey);
+    const hasOtherAccountData =
+      accountKey === "local_default"
+        ? await hasOtherAccountFiles(accountKey)
+        : false;
+    return NextResponse.json({
+      ...data,
+      ...(hasOtherAccountData ? { hasOtherAccountData: true } : {}),
+    });
   } catch (err) {
     console.error("[GET /api/user/state] Error:", err);
     return NextResponse.json(
@@ -84,6 +109,53 @@ export async function PUT(request: NextRequest) {
     console.error("[PUT /api/user/state] Error:", err);
     return NextResponse.json(
       { error: "상태 저장 중 오류가 발생했습니다." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const parsed = PatchStateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "요청 형식이 올바르지 않습니다." },
+        { status: 400 }
+      );
+    }
+
+    const accountKey = await resolveUserAccountKey();
+    if (parsed.data.action === "togglePin") {
+      const updated = await toggleUserPlaylistHistoryPin(
+        parsed.data.id,
+        parsed.data.pinned,
+        accountKey
+      );
+      return NextResponse.json(updated);
+    }
+
+    if (parsed.data.action === "restoreHistoryEntry") {
+      const entry = parsed.data.entry as PlaylistHistoryEntry | undefined;
+      if (!entry?.id || !entry.playlist?.tracks) {
+        return NextResponse.json(
+          { error: "복원할 셋리 데이터가 올바르지 않습니다." },
+          { status: 400 }
+        );
+      }
+      const updated = await restoreUserPlaylistHistoryEntry(
+        entry,
+        parsed.data.index,
+        accountKey
+      );
+      return NextResponse.json(updated);
+    }
+
+    return NextResponse.json({ error: "지원하지 않는 요청입니다." }, { status: 400 });
+  } catch (err) {
+    console.error("[PATCH /api/user/state] Error:", err);
+    return NextResponse.json(
+      { error: "상태 업데이트 중 오류가 발생했습니다." },
       { status: 500 }
     );
   }

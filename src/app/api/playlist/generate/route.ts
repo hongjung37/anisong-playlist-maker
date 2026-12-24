@@ -258,8 +258,26 @@ async function runGeneratePipeline(
     };
   });
 
+  const sourceRequest: Omit<typeof input, "tasteProfile"> = {
+    scenes: input.scenes,
+    vocaloidVocalMode: input.vocaloidVocalMode,
+    seeds: input.seeds,
+    moods: input.moods,
+    genres: input.genres,
+    themeTypes: input.themeTypes,
+    era: input.era,
+    trackCount: input.trackCount,
+    prompt: input.prompt,
+    includeHiddenGems: input.includeHiddenGems,
+    popularityLevel: effectivePopularity,
+    familiarityLevel: input.familiarityLevel,
+    excludeRecentTurns: input.excludeRecentTurns,
+    watchedAnimeMode: input.watchedAnimeMode,
+  };
+
   const finalPlaylist: GeneratedPlaylist = {
     ...playlist,
+    sourceRequest,
     tracks: mergedTracks,
   };
 
@@ -272,6 +290,7 @@ async function runGeneratePipeline(
   const saved = await saveUserLastPlaylist(finalPlaylist, {
     appendHistory: true,
     accountKey,
+    sourceRequest,
   });
 
   return {

@@ -146,6 +146,7 @@ export interface GeneratedPlaylist {
   curatorSummary: string;
   mode: "gemini" | "demo-fallback";
   scenes?: SceneDomain[];
+  sourceRequest?: Omit<PlaylistGenerateRequest, "tasteProfile">;
   tracks: PlaylistTrack[];
 }
 
@@ -175,6 +176,8 @@ export interface PlaylistHistoryEntry {
   title: string;
   trackCount: number;
   mode: "gemini" | "demo-fallback";
+  pinned?: boolean;
+  request?: Omit<PlaylistGenerateRequest, "tasteProfile">;
   playlist: GeneratedPlaylist;
 }
 
@@ -233,6 +236,7 @@ export interface StoredUserData {
   customPresets?: CustomPreset[];
   manualKnownTracks?: KnownTrackItem[];
   anilistUsername?: string | null;
+  hasOtherAccountData?: boolean;
 }
 
 export interface YouTubeQuotaStatus {
