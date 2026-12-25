@@ -1,37 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { KnownTrackSchema } from "@/lib/schemas";
+import { apiErrorResponse } from "@/lib/server/errors";
+import {
+  enforceRateLimit,
+  enforceVisitorAiLimit,
+} from "@/lib/server/rate-limit";
+import { readJsonBody } from "@/lib/server/request";
 import { saveUserTasteProfile } from "@/lib/profile-store";
 import { analyzeTasteDNA } from "@/lib/taste-profiler";
 import type { TasteProfile } from "@/types/playlist";
 
 const ProfileRequestSchema = z.object({
   tracks: z
-    .array(
-      z.object({
-        rawTitle: z.string().min(1),
-        channelTitle: z.string().optional(),
-        videoId: z.string().optional(),
-        sourceName: z.string(),
-      })
-    )
+    .array(KnownTrackSchema.extend({ rawTitle: z.string().min(1).max(300) }))
     .min(1)
     .max(600),
-  sourceSignature: z.string().optional().default(""),
+  sourceSignature: z.string().max(200).optional().default(""),
   selectedSources: z
     .array(
       z.object({
-        id: z.string(),
-        title: z.string(),
+        id: z.string().max(200),
+        title: z.string().max(300),
         count: z.number().int().nonnegative(),
       })
     )
+    .max(100)
     .optional()
     .default([]),
 });
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    enforceRateLimit(request.headers, "edit");
+    const body = await readJsonBody(request);
     const parsed = ProfileRequestSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -40,6 +42,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    enforceVisitorAiLimit(request.headers);
     const dna = await analyzeTasteDNA(parsed.data.tracks);
 
     const tasteProfile: TasteProfile = {
@@ -59,9 +62,10 @@ export async function POST(request: NextRequest) {
       accountKey: saved.accountKey,
     });
   } catch (err) {
-    console.error("[POST /api/taste/profile] Error:", err);
-    const message =
-      err instanceof Error ? err.message : "취향 DNA 분석 중 오류가 발생했습니다.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return apiErrorResponse(
+      err,
+      "POST /api/taste/profile",
+      "취향 DNA 분석 중 오류가 발생했습니다."
+    );
   }
 }

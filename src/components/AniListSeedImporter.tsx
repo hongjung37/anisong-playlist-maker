@@ -146,12 +146,12 @@ export function AniListSeedImporter({
         <button
           type="button"
           onClick={handleToggle}
-          className="inline-flex items-center gap-1.5 rounded border border-hairline bg-sheet-muted px-2.5 py-1 text-[11px] font-medium text-ink-soft transition hover:border-hairline-strong hover:text-ink"
+          className="inline-flex items-center gap-1.5 rounded border border-hairline bg-sheet-muted px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:border-hairline-strong hover:text-ink"
         >
           <Tv className="h-3 w-3 text-cobalt" />
           <span>AniList 시청 목록에서 고르기</span>
           {activeBadge && (
-            <span className="rounded bg-cobalt-soft px-1.5 py-0.5 text-[10px] font-semibold text-cobalt-ink">
+            <span className="rounded bg-cobalt-soft px-1.5 py-0.5 text-[11px] font-semibold text-cobalt-ink">
               @{activeBadge}
             </span>
           )}
@@ -200,8 +200,9 @@ export function AniListSeedImporter({
                   <button
                     key={tab.value}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => handleStatusChange(tab.value)}
-                    className={`rounded-[2px] border px-2 py-0.5 text-[10px] font-medium transition ${
+                    className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium transition ${
                       active
                         ? "border-accent bg-accent font-semibold text-accent-contrast"
                         : "border-hairline bg-paper text-muted hover:text-ink"
@@ -218,7 +219,7 @@ export function AniListSeedImporter({
                 type="button"
                 disabled={seeds.length >= maxSeeds}
                 onClick={handleRandomPick}
-                className="inline-flex items-center gap-1 rounded border border-hairline-strong bg-sheet px-2 py-0.5 text-[10px] font-semibold text-ink-soft transition hover:text-ink disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-hairline-strong bg-sheet px-2 py-0.5 text-[11px] font-semibold text-ink-soft transition hover:text-ink disabled:opacity-40"
                 title="목록에서 무작위로 최대 3개 작품을 시드에 추가"
               >
                 <Shuffle className="h-2.5 w-2.5 text-cobalt" />
@@ -228,7 +229,7 @@ export function AniListSeedImporter({
           </div>
 
           {error && (
-            <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-200">
+            <div className="mt-2 rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-800 dark:text-red-200">
               {error}
             </div>
           )}
@@ -245,12 +246,12 @@ export function AniListSeedImporter({
                   }
                 }}
                 placeholder="불러온 목록 내 제목 필터..."
-                className="mt-2 w-full rounded border border-hairline bg-sheet px-2.5 py-1 text-[11px] text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
+                className="mt-2 w-full rounded border border-hairline bg-sheet px-2.5 py-1 text-xs text-ink placeholder:text-muted/70 focus:border-cobalt focus:outline-none"
               />
 
               <div className="mt-2 max-h-56 space-y-1 overflow-y-auto pr-1">
                 {filteredItems.length === 0 ? (
-                  <p className="py-3 text-center text-[11px] text-muted">
+                  <p className="py-3 text-center text-xs text-muted">
                     일치하는 작품이 없습니다.
                   </p>
                 ) : (
@@ -289,10 +290,10 @@ export function AniListSeedImporter({
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[11px] font-semibold text-ink">
+                          <div className="truncate text-xs font-semibold text-ink">
                             {seedTitle}
                           </div>
-                          <div className="truncate text-[10px] text-muted">
+                          <div className="truncate text-[11px] text-muted">
                             {item.titleNative || item.titleRomaji}
                             {item.seasonYear ? ` · ${item.seasonYear}` : ""}
                             {item.score > 0 ? ` · ★ ${item.score}` : ""}
@@ -310,7 +311,7 @@ export function AniListSeedImporter({
           )}
 
           {!loading && !error && loadedUsername && items.length === 0 && (
-            <p className="mt-2 text-[11px] text-muted">
+            <p className="mt-2 text-xs text-muted">
               해당 상태의 애니 시청 기록이 없습니다.
             </p>
           )}

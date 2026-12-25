@@ -11,6 +11,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Music2,
+  PanelRight,
   Pause,
   Play,
   RefreshCw,
@@ -22,7 +24,10 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { TrackVideoPatch } from "@/lib/playlist-utils";
 import type { PlaylistTrack } from "@/types/playlist";
+
+export type PlayerViewMode = "full" | "mini" | "panel";
 
 interface YTPlayerInstance {
   loadVideoById: (videoId: string) => void;
@@ -129,6 +134,8 @@ interface PlaylistPlayerProps {
   isPlaying: boolean;
   repeatAll: boolean;
   canResolveYouTube: boolean;
+  viewMode?: PlayerViewMode;
+  onChangeViewMode?: (mode: PlayerViewMode) => void;
   forceDocked?: boolean;
   playingPlaylistTitle?: string | null;
   onBackToSetlist?: () => void;
@@ -136,13 +143,7 @@ interface PlaylistPlayerProps {
   onPlayingChange: (playing: boolean) => void;
   onToggleRepeatAll: () => void;
   onClosePlayer: () => void;
-  onTrackResolved: (
-    trackId: string,
-    patch: Pick<
-      PlaylistTrack,
-      "youtubeVideoId" | "youtubeCandidateIds" | "youtubeUrl" | "youtubeMusicUrl"
-    >
-  ) => void;
+  onTrackResolved: (trackId: string, patch: TrackVideoPatch) => void;
   onVideoConfirmed?: (trackTitle: string, videoId: string) => void;
   onOpenSetup: () => void;
 }
@@ -154,6 +155,8 @@ export function PlaylistPlayer({
   isPlaying,
   repeatAll,
   canResolveYouTube,
+  viewMode: controlledViewMode,
+  onChangeViewMode,
   forceDocked = false,
   playingPlaylistTitle = null,
   onBackToSetlist,
@@ -186,6 +189,8 @@ export function PlaylistPlayer({
   const failedVideoIdsRef = useRef<Set<string>>(new Set());
   const retriedTrackIdsRef = useRef<Set<string>>(new Set());
   const resolvedAttemptedIdsRef = useRef<Set<string>>(new Set());
+  /** 찾아봤지만 영상이 없던 곡. 재생 순서가 오면 건너뛴다. */
+  const missingVideoIdsRef = useRef<Set<string>>(new Set());
   const consecutiveSkipsRef = useRef(0);
   const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -195,9 +200,17 @@ export function PlaylistPlayer({
   const [searchingMore, setSearchingMore] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [minimized, setMinimized] = useState(false);
+  const [internalViewMode, setInternalViewMode] =
+    useState<PlayerViewMode>("full");
+  const [showVideoInPanel, setShowVideoInPanel] = useState(false);
   const [isScrolledPast, setIsScrolledPast] = useState(false);
   const [placeholderHeight, setPlaceholderHeight] = useState(0);
+
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const setViewMode = (next: PlayerViewMode) => {
+    setInternalViewMode(next);
+    onChangeViewMode?.(next);
+  };
 
   // Playback progress & volume
   const [currentTime, setCurrentTime] = useState(0);
@@ -261,6 +274,10 @@ export function PlaylistPlayer({
   const currentVideoId = activePreviewVideoId ?? savedVideoId;
   const isPreviewDirty =
     Boolean(activePreviewVideoId) && activePreviewVideoId !== savedVideoId;
+  const currentVideoIdRef = useRef(currentVideoId);
+  useEffect(() => {
+    currentVideoIdRef.current = currentVideoId;
+  });
   const currentCandidateIdx = currentVideoId
     ? Math.max(0, candidatePool.indexOf(currentVideoId))
     : 0;
@@ -349,6 +366,7 @@ export function PlaylistPlayer({
             youtubeCandidateIds?: string[];
             youtubeUrl: string;
             youtubeMusicUrl: string;
+            needsCheck?: boolean;
           }
         >;
         error?: string;
@@ -361,6 +379,28 @@ export function PlaylistPlayer({
       return data.resolved?.[track.id] ?? null;
     },
     []
+  );
+
+  /** 틀 수 없는 곡을 잠깐 보여 준 뒤 넘어간다. 모든 곡이 그러면 멈춘다. */
+  const skipUnplayable = useCallback(
+    (track: PlaylistTrack, reason: string) => {
+      clearAutoAdvanceTimer();
+      if (consecutiveSkipsRef.current + 1 >= tracksRef.current.length) {
+        onPlayingChangeRef.current(false);
+        setNotice(
+          "재생 가능한 임베드 영상을 찾지 못했습니다. YT Music 외부 링크를 이용해 주세요."
+        );
+        return;
+      }
+      setNotice(`"${track.title}" ${reason} 1.2초 후 다음 곡으로 넘어갑니다.`);
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        // 그 사이 다른 곡을 골랐으면 그 곡을 건너뛰지 않는다.
+        if (currentTrackRef.current?.id !== track.id) return;
+        consecutiveSkipsRef.current += 1;
+        stepToAdjacent(1, "skip");
+      }, 1200);
+    },
+    [clearAutoAdvanceTimer, stepToAdjacent]
   );
 
   const handlePlayerStateChangeRef = useRef<(state: number) => void>(() => {});
@@ -413,6 +453,8 @@ export function PlaylistPlayer({
           youtubeCandidateIds: cur.youtubeCandidateIds,
           youtubeUrl: `https://www.youtube.com/watch?v=${nextLocalCandidate}`,
           youtubeMusicUrl: `https://music.youtube.com/watch?v=${nextLocalCandidate}`,
+          // 재생이 막혀 자동으로 바꾼 것이지 곡명을 확인한 것은 아니다.
+          needsCheck: cur.needsCheck,
         });
         return;
       }
@@ -434,6 +476,7 @@ export function PlaylistPlayer({
               youtubeCandidateIds: found.youtubeCandidateIds,
               youtubeUrl: found.youtubeUrl,
               youtubeMusicUrl: found.youtubeMusicUrl,
+              needsCheck: found.needsCheck,
             });
             setNotice(null);
             return;
@@ -445,39 +488,31 @@ export function PlaylistPlayer({
         }
       }
 
-      consecutiveSkipsRef.current += 1;
-      if (consecutiveSkipsRef.current >= tracksRef.current.length) {
-        onPlayingChangeRef.current(false);
-        setNotice(
-          "재생 가능한 임베드 영상을 찾지 못했습니다. YT Music 외부 링크를 이용해 주세요."
-        );
-        return;
-      }
-
-      setNotice(
-        `"${cur.title}" 재생이 제한되어 1.2초 후 다음 곡으로 넘어갑니다.`
-      );
-      clearAutoAdvanceTimer();
-      autoAdvanceTimerRef.current = setTimeout(() => {
-        stepToAdjacent(1, "skip");
-      }, 1200);
+      skipUnplayable(cur, "재생이 제한되어");
     };
-  }, [clearAutoAdvanceTimer, previewState, resolveSingleTrack, stepToAdjacent]);
+  }, [previewState, resolveSingleTrack, skipUnplayable]);
 
   // Resolve current track if missing youtubeVideoId
   useEffect(() => {
     if (!currentTrack || currentTrack.youtubeVideoId) return;
     if (!canResolveYouTube) return;
+    if (missingVideoIdsRef.current.has(currentTrack.id)) {
+      skipUnplayable(currentTrack, "영상을 찾지 못해");
+      return;
+    }
     if (resolvedAttemptedIdsRef.current.has(currentTrack.id)) return;
 
-    resolvedAttemptedIdsRef.current.add(currentTrack.id);
+    const attemptedIds = resolvedAttemptedIdsRef.current;
+    attemptedIds.add(currentTrack.id);
     let cancelled = false;
+    let settled = false;
 
     async function runResolve() {
       setResolving(true);
       setNotice(`"${currentTrack.title}" 재생 영상을 찾는 중...`);
       try {
         const found = await resolveSingleTrack(currentTrack);
+        settled = true;
         if (cancelled) return;
         if (found) {
           onTrackResolvedRef.current(currentTrack.id, {
@@ -485,10 +520,13 @@ export function PlaylistPlayer({
             youtubeCandidateIds: found.youtubeCandidateIds,
             youtubeUrl: found.youtubeUrl,
             youtubeMusicUrl: found.youtubeMusicUrl,
+            needsCheck: found.needsCheck,
           });
           setNotice(null);
         } else {
-          setNotice(`"${currentTrack.title}" 재생 영상을 찾지 못했습니다.`);
+          // 곡 정보가 바뀌면서 이 effect가 다시 돌아 다음 곡으로 넘긴다.
+          missingVideoIdsRef.current.add(currentTrack.id);
+          onTrackResolvedRef.current(currentTrack.id, { needsCheck: true });
         }
       } catch (err) {
         if (!cancelled) {
@@ -506,8 +544,10 @@ export function PlaylistPlayer({
     void runResolve();
     return () => {
       cancelled = true;
+      // 답을 받기 전에 다른 곡으로 넘어갔다면 돌아왔을 때 다시 찾는다.
+      if (!settled) attemptedIds.delete(currentTrack.id);
     };
-  }, [canResolveYouTube, currentTrack, resolveSingleTrack]);
+  }, [canResolveYouTube, currentTrack, resolveSingleTrack, skipUnplayable]);
 
   // Silently prefetch next track when current track has a videoId
   useEffect(() => {
@@ -515,8 +555,10 @@ export function PlaylistPlayer({
     if (!canResolveYouTube) return;
     if (resolvedAttemptedIdsRef.current.has(nextTrack.id)) return;
 
-    resolvedAttemptedIdsRef.current.add(nextTrack.id);
     const timer = setTimeout(() => {
+      // 타이머가 실제로 돈 다음에 표시한다. 먼저 표시하면 1.5초 안에 곡을 넘겼을 때
+      // 조회한 적 없는 곡이 "이미 시도함"으로 남아 끝내 재생되지 않는다.
+      resolvedAttemptedIdsRef.current.add(nextTrack.id);
       void resolveSingleTrack(nextTrack)
         .then((found) => {
           if (found) {
@@ -525,11 +567,16 @@ export function PlaylistPlayer({
               youtubeCandidateIds: found.youtubeCandidateIds,
               youtubeUrl: found.youtubeUrl,
               youtubeMusicUrl: found.youtubeMusicUrl,
+              needsCheck: found.needsCheck,
             });
+          } else {
+            missingVideoIdsRef.current.add(nextTrack.id);
+            onTrackResolvedRef.current(nextTrack.id, { needsCheck: true });
           }
         })
         .catch(() => {
-          // Non-blocking prefetch
+          // 이 곡 차례가 오면 다시 찾고, 그때도 안 되면 이유를 보여 준다.
+          resolvedAttemptedIdsRef.current.delete(nextTrack.id);
         });
     }, 1500);
 
@@ -538,7 +585,15 @@ export function PlaylistPlayer({
 
   // Initialize YT.Player once on first available videoId, then reuse loadVideoById
   useEffect(() => {
-    if (!currentVideoId || !hostWrapperRef.current) return;
+    if (!currentVideoId) {
+      // 영상이 없는 곡의 이름 아래에서 앞 곡이 계속 나오지 않게 한다.
+      if (playerRef.current && playerReadyRef.current) {
+        loadedVideoIdRef.current = null;
+        playerRef.current.pauseVideo();
+      }
+      return;
+    }
+    if (!hostWrapperRef.current) return;
 
     if (playerRef.current && playerReadyRef.current) {
       if (loadedVideoIdRef.current !== currentVideoId) {
@@ -562,7 +617,7 @@ export function PlaylistPlayer({
         wrapper.appendChild(targetEl);
 
         loadedVideoIdRef.current = currentVideoId;
-        playerRef.current = new YT.Player(targetEl, {
+        const player = new YT.Player(targetEl, {
           width: "100%",
           height: "100%",
           videoId: currentVideoId,
@@ -574,19 +629,19 @@ export function PlaylistPlayer({
           },
           events: {
             onReady: () => {
-              if (cancelled) return;
+              if (playerRef.current !== player) return;
               playerReadyRef.current = true;
               try {
-                playerRef.current?.setVolume(volume);
+                player.setVolume(volume);
               } catch {
                 // Ignore volume init issues
               }
-              const latestId =
-                previewState?.videoId ?? currentTrackRef.current?.youtubeVideoId;
-              if (latestId && latestId !== loadedVideoIdRef.current) {
-                loadedVideoIdRef.current = latestId;
-                playerRef.current?.loadVideoById(latestId);
-              }
+              // 준비되는 사이 다른 곡을 골랐으면 그 곡을 튼다.
+              const latestId = currentVideoIdRef.current;
+              if (latestId === loadedVideoIdRef.current) return;
+              loadedVideoIdRef.current = latestId;
+              if (latestId) player.loadVideoById(latestId);
+              else player.pauseVideo();
             },
             onStateChange: (event) => {
               handlePlayerStateChangeRef.current(event.data);
@@ -596,6 +651,7 @@ export function PlaylistPlayer({
             },
           },
         });
+        playerRef.current = player;
       })
       .catch(() => {
         if (!cancelled) {
@@ -916,10 +972,16 @@ export function PlaylistPlayer({
           : null
       : null);
 
-  const isDocked = forceDocked || isScrolledPast;
-  const compactMode = isDocked || minimized;
+  const isPanelMode = viewMode === "panel";
+  const isDocked = !isPanelMode && (forceDocked || isScrolledPast);
+  const compactMode = !isPanelMode && (isDocked || viewMode === "mini");
   const safeDuration = duration > 0 ? duration : 0;
   const clampedTime = safeDuration > 0 ? Math.min(currentTime, safeDuration) : 0;
+  const panelCoverUrl =
+    currentTrack.coverImage ||
+    (currentVideoId
+      ? `https://i.ytimg.com/vi/${currentVideoId}/hqdefault.jpg`
+      : null);
 
   const scrollToPlayerAnchor = () => {
     if (forceDocked && onBackToSetlist) {
@@ -932,9 +994,9 @@ export function PlaylistPlayer({
   return (
     <div
       ref={sentinelRef}
-      className={!forceDocked ? "mb-6" : undefined}
+      className={!forceDocked && !isPanelMode ? "mb-6" : undefined}
       style={
-        !forceDocked && isDocked && placeholderHeight > 0
+        !isPanelMode && !forceDocked && isDocked && placeholderHeight > 0
           ? { minHeight: `${placeholderHeight}px` }
           : undefined
       }
@@ -943,24 +1005,76 @@ export function PlaylistPlayer({
         ref={playerSectionRef}
         aria-label="웹 순차 재생 플레이어"
         className={
-          isDocked
-            ? "fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-5xl overflow-hidden rounded-[2px] border border-white/15 bg-[#0b111a]/95 text-[#eef2f6] shadow-[0_18px_44px_rgba(0,0,0,0.45)] backdrop-blur-md"
-            : "overflow-hidden rounded-[2px] border border-hairline bg-[#0b111a] text-[#eef2f6]"
+          isPanelMode
+            ? "fixed bottom-5 right-5 z-40 w-[296px] overflow-hidden rounded-[2px] border border-hairline-strong bg-sheet/95 text-ink shadow-[0_18px_48px_rgba(1,43,85,0.14)] backdrop-blur-md dark:shadow-[0_20px_54px_rgba(0,0,0,0.6)] xl:top-20 xl:bottom-auto xl:w-[308px]"
+            : isDocked
+              ? "fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-5xl overflow-hidden rounded-[2px] border border-hairline-strong bg-sheet/95 text-ink shadow-[0_14px_40px_rgba(1,43,85,0.14)] backdrop-blur-md dark:shadow-[0_18px_44px_rgba(0,0,0,0.55)]"
+              : "overflow-hidden rounded-[2px] border border-hairline bg-sheet-muted text-ink"
         }
       >
-        {/* Top Bar (full mode) */}
-        {!compactMode && (
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-2">
-            <div className="flex min-w-0 items-center gap-2.5 text-xs">
-              <Tv className="h-3.5 w-3.5 shrink-0 text-[#9eb3c8]" />
-              <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[#9eb3c8]">
+        {/* Top Bar (full mode & panel mode) */}
+        {isPanelMode ? (
+          <div className="flex items-center justify-between border-b border-hairline px-3.5 py-2">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <Music2 className="h-3.5 w-3.5 shrink-0 text-ink" />
+              <span className="shrink-0 font-semibold tabular-nums text-subtle">
                 {String(activeIndex + 1).padStart(2, "0")} /{" "}
                 {String(tracks.length).padStart(2, "0")}
               </span>
-              <span className="truncate font-semibold text-white">
+              {playingPlaylistTitle && (
+                <button
+                  type="button"
+                  onClick={onBackToSetlist}
+                  className="truncate text-muted hover:text-ink hover:underline"
+                  title="재생 중인 셋리로 이동"
+                >
+                  {playingPlaylistTitle}
+                </button>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("mini")}
+                title="하단 미니 바로 전환"
+                aria-label="하단 미니 바로 전환"
+                className="rounded-[2px] p-1 text-muted transition hover:bg-accent-soft hover:text-ink"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("full")}
+                title="상단 기본 플레이어로 전환"
+                aria-label="상단 기본 플레이어로 전환"
+                className="rounded-[2px] p-1 text-muted transition hover:bg-accent-soft hover:text-ink"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onClosePlayer}
+                title="플레이어 닫기"
+                aria-label="플레이어 닫기"
+                className="rounded-[2px] p-1 text-muted transition hover:bg-accent-soft hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : !compactMode ? (
+          <div className="flex items-center justify-between border-b border-hairline bg-paper px-4 py-2">
+            <div className="flex min-w-0 items-center gap-2.5 text-xs">
+              <Tv className="h-3.5 w-3.5 shrink-0 text-muted" />
+              <span className="shrink-0 text-xs font-semibold tabular-nums text-subtle">
+                {String(activeIndex + 1).padStart(2, "0")} /{" "}
+                {String(tracks.length).padStart(2, "0")}
+              </span>
+              <span className="truncate font-semibold text-ink">
                 {currentTrack.title}
               </span>
-              <span className="hidden truncate text-[#9eb3c8] sm:inline">
+              <span className="hidden truncate text-muted sm:inline">
                 {currentTrack.artist}
               </span>
             </div>
@@ -968,8 +1082,17 @@ export function PlaylistPlayer({
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                onClick={() => setMinimized(true)}
-                className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] text-[#9eb3c8] transition hover:bg-white/10 hover:text-white"
+                onClick={() => setViewMode("panel")}
+                className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs text-muted transition hover:bg-accent-soft hover:text-ink"
+                title="우측 뮤직앱 배너 모드"
+              >
+                <PanelRight className="h-3 w-3" />
+                <span className="hidden sm:inline">뮤직앱</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("mini")}
+                className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs text-muted transition hover:bg-accent-soft hover:text-ink"
                 title="영상 접기 (미니 모드)"
               >
                 <Minimize2 className="h-3 w-3" />
@@ -978,20 +1101,20 @@ export function PlaylistPlayer({
               <button
                 type="button"
                 onClick={onClosePlayer}
-                className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[11px] text-[#9eb3c8] transition hover:bg-white/10 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-xs text-muted transition hover:bg-accent-soft hover:text-ink"
               >
                 <X className="h-3 w-3" />
                 닫기
               </button>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Slim top progress line in compact docked mode */}
         {compactMode && safeDuration > 0 && (
-          <div className="h-[2px] w-full bg-white/10">
+          <div className="h-[2px] w-full bg-hairline">
             <div
-              className="h-full bg-[#e6ecf2] transition-[width] duration-300"
+              className="h-full bg-accent transition-[width] duration-300"
               style={{ width: `${(clampedTime / safeDuration) * 100}%` }}
             />
           </div>
@@ -1000,37 +1123,74 @@ export function PlaylistPlayer({
         {/* Player Deck */}
         <div
           className={
-            compactMode
-              ? "flex flex-wrap items-center gap-3 px-3 py-2.5 sm:flex-nowrap sm:px-4"
-              : "flex flex-col sm:flex-row"
+            isPanelMode
+              ? "flex flex-col"
+              : compactMode
+                ? "flex flex-wrap items-center gap-3 px-3 py-2.5 sm:flex-nowrap sm:px-4"
+                : "flex flex-col sm:flex-row"
           }
         >
-          {/* Video Viewport */}
+          {/* Video Viewport (ALWAYS mounted; artwork overlays it in panel cover view) */}
           <div
             className={
-              compactMode
-                ? "relative h-12 w-20 shrink-0 overflow-hidden rounded-[2px] bg-black sm:h-12 sm:w-[84px]"
-                : "relative aspect-video w-full shrink-0 bg-black sm:w-[340px]"
+              isPanelMode
+                ? "relative aspect-square w-full shrink-0 overflow-hidden bg-sheet-muted"
+                : compactMode
+                  ? "relative h-12 w-20 shrink-0 overflow-hidden rounded-[2px] bg-black sm:h-12 sm:w-[84px]"
+                  : "relative aspect-video w-full shrink-0 bg-black sm:w-[340px]"
             }
           >
-            <div ref={hostWrapperRef} className="h-full w-full" />
+            <div
+              ref={hostWrapperRef}
+              className={`h-full w-full ${
+                isPanelMode && !showVideoInPanel ? "opacity-0" : "opacity-100"
+              }`}
+            />
+
+            {/* Music-App Cover Art Overlay in panel mode */}
+            {isPanelMode && !showVideoInPanel && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center bg-sheet-muted">
+                {panelCoverUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={panelCoverUrl}
+                    alt={currentTrack.animeTitle}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Music2 className="h-12 w-12 text-subtle" />
+                )}
+              </div>
+            )}
+
+            {/* Subtle 커버 / 영상 toggle chip in panel mode */}
+            {isPanelMode && currentVideoId && (
+              <button
+                type="button"
+                onClick={() => setShowVideoInPanel((prev) => !prev)}
+                className="absolute right-2.5 top-2.5 z-20 rounded-[2px] border border-hairline-strong bg-sheet/88 px-2 py-0.5 text-[11px] font-semibold text-ink backdrop-blur-sm transition hover:bg-sheet"
+              >
+                {showVideoInPanel ? "커버 보기" : "영상 보기"}
+              </button>
+            )}
+
             {!currentVideoId && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/90 p-2 text-center">
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 bg-sheet-muted p-3 text-center">
                 {resolving ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin text-[#b4c6d9]" />
+                    <Loader2 className="h-4 w-4 animate-spin text-ink" />
                     {!compactMode && (
-                      <span className="text-xs text-[#d3dce6]">
+                      <span className="text-xs text-muted">
                         재생 영상을 찾는 중...
                       </span>
                     )}
                   </>
                 ) : (
                   <>
-                    <AlertCircle className="h-4 w-4 text-[#e2b561]" />
+                    <AlertCircle className="h-4 w-4 text-warn" />
                     {!compactMode && (
                       <>
-                        <span className="text-xs text-[#d3dce6]">
+                        <span className="text-xs text-muted">
                           {canResolveYouTube
                             ? "임베드 가능한 영상을 준비 중입니다"
                             : "YouTube 연결이 필요합니다"}
@@ -1039,7 +1199,7 @@ export function PlaylistPlayer({
                           <button
                             type="button"
                             onClick={onOpenSetup}
-                            className="mt-1 rounded-[2px] bg-[#e6ecf2] px-2.5 py-1 text-[11px] font-semibold text-[#0b111a] hover:opacity-90"
+                            className="mt-1 rounded-[2px] bg-accent px-2.5 py-1 text-xs font-semibold text-accent-contrast hover:opacity-85"
                           >
                             연결 설정 열기
                           </button>
@@ -1052,30 +1212,223 @@ export function PlaylistPlayer({
             )}
           </div>
 
-          {compactMode ? (
+          {isPanelMode ? (
+            /* Music App Focus Panel Body */
+            <div className="flex flex-col gap-3.5 p-4">
+              {/* Track Meta */}
+              <div className="min-w-0">
+                <div className="mb-0.5 flex items-center justify-between gap-2 text-[11px] text-subtle">
+                  <span className="truncate">
+                    {currentTrack.animeTitle} · {currentTrack.themeLabel}
+                  </span>
+                  {candidatePool.length > 1 && showVideoInPanel && (
+                    <span className="shrink-0 tabular-nums">
+                      {currentCandidateIdx + 1}/{candidatePool.length}
+                    </span>
+                  )}
+                </div>
+                <h3 className="truncate text-[16px] font-bold tracking-[-0.02em] text-ink">
+                  {currentTrack.title}
+                </h3>
+                <p className="mt-0.5 truncate text-xs text-muted">
+                  {currentTrack.artist}
+                </p>
+              </div>
+
+              {showVideoInPanel && (
+                <div className="flex flex-wrap items-center gap-1 border-t border-hairline pt-2.5">
+                  {candidatePool.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleCycleCandidate(-1)}
+                        aria-label="이전 영상 후보"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft hover:border-ink hover:text-ink"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCycleCandidate(1)}
+                        aria-label="다음 영상 후보"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft hover:border-ink hover:text-ink"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={searchingMore}
+                    onClick={() => void handleSearchMoreCandidates()}
+                    className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-hairline bg-paper px-2 text-[11px] font-medium text-ink-soft hover:border-ink hover:text-ink disabled:opacity-45"
+                  >
+                    <RefreshCw
+                      className={`h-2.5 w-2.5 ${searchingMore ? "animate-spin" : ""}`}
+                    />
+                    다른 영상
+                  </button>
+                  {isPreviewDirty && (
+                    <button
+                      type="button"
+                      disabled={confirming}
+                      onClick={() => void handleConfirmCandidate()}
+                      className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-pos px-2 text-[11px] font-bold text-white dark:text-[#0b111a]"
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                      확정
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {displayedNotice && (
+                <div className="rounded-[2px] border border-warn/30 bg-warn-soft px-2.5 py-1.5 text-[11px] leading-snug text-warn">
+                  {displayedNotice}
+                </div>
+              )}
+
+              {/* Seek Bar */}
+              <div className="space-y-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={safeDuration || 100}
+                  step={1}
+                  disabled={safeDuration === 0}
+                  value={clampedTime}
+                  aria-label="재생 구간 이동"
+                  onMouseDown={() => setIsSeeking(true)}
+                  onTouchStart={() => setIsSeeking(true)}
+                  onChange={(e) => setCurrentTime(Number(e.target.value))}
+                  onMouseUp={(e) =>
+                    handleSeekCommit(Number((e.target as HTMLInputElement).value))
+                  }
+                  onTouchEnd={(e) =>
+                    handleSeekCommit(Number((e.target as HTMLInputElement).value))
+                  }
+                  className="h-1 w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-40"
+                />
+                <div className="flex items-center justify-between text-[11px] tabular-nums text-subtle">
+                  <span>{formatTime(clampedTime)}</span>
+                  <span>{safeDuration > 0 ? formatTime(safeDuration) : "--:--"}</span>
+                </div>
+              </div>
+
+              {/* Centered Music-App Transport */}
+              <div className="flex items-center justify-between px-1">
+                <button
+                  type="button"
+                  onClick={onToggleRepeatAll}
+                  aria-pressed={repeatAll}
+                  title="전곡 반복"
+                  className={`rounded-full p-2 transition ${
+                    repeatAll
+                      ? "bg-accent-soft-strong text-ink"
+                      : "text-muted hover:bg-accent-soft hover:text-ink"
+                  }`}
+                >
+                  <Repeat className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => stepToAdjacent(-1, "user")}
+                  disabled={activeIndex <= 0}
+                  aria-label="이전 곡"
+                  className="rounded-full p-2 text-ink transition hover:bg-accent-soft disabled:opacity-30"
+                >
+                  <SkipBack className="h-5 w-5 fill-current" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTogglePlayPause}
+                  disabled={!currentVideoId}
+                  aria-label={isPlaying ? "일시정지" : "재생"}
+                  className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-contrast transition hover:opacity-85 disabled:opacity-40"
+                >
+                  {isPlaying ? (
+                    <Pause className="h-5 w-5 fill-current" />
+                  ) : (
+                    <Play className="ml-0.5 h-5 w-5 fill-current" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => stepToAdjacent(1, "user")}
+                  disabled={activeIndex >= tracks.length - 1 && !repeatAll}
+                  aria-label="다음 곡"
+                  className="rounded-full p-2 text-ink transition hover:bg-accent-soft disabled:opacity-30"
+                >
+                  <SkipForward className="h-5 w-5 fill-current" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  aria-label={muted ? "음소거 해제" : "음소거"}
+                  className="rounded-full p-2 text-muted transition hover:bg-accent-soft hover:text-ink"
+                >
+                  {muted || volume === 0 ? (
+                    <VolumeX className="h-4 w-4" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {/* Quiet Up Next & Volume Bar */}
+              <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5 text-xs">
+                <span className="min-w-0 truncate text-subtle">
+                  {nextTrack ? (
+                    <>
+                      다음{" "}
+                      <span className="font-medium text-ink-soft">
+                        {nextTrack.title}
+                      </span>
+                    </>
+                  ) : (
+                    "마지막 곡"
+                  )}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={muted ? 0 : volume}
+                  aria-label="볼륨"
+                  onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                  className="h-6 w-16 shrink-0 cursor-pointer accent-accent"
+                />
+              </div>
+            </div>
+          ) : compactMode ? (
             <>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-[10px] text-[#9eb3c8]">
-                  <span className="font-semibold tabular-nums text-[#d3dce6]">
+                <div className="flex items-center gap-1.5 text-[11px] text-muted">
+                  <span className="font-semibold tabular-nums text-ink">
                     {String(activeIndex + 1).padStart(2, "0")}/
                     {String(tracks.length).padStart(2, "0")}
                   </span>
                   {playingPlaylistTitle && (
-                    <span className="hidden max-w-[140px] truncate rounded-[2px] border border-white/15 px-1 text-[9px] text-[#d3dce6] md:inline">
+                    <span className="hidden max-w-[140px] truncate rounded-[2px] border border-hairline-strong px-1 text-[11px] text-ink-soft md:inline">
                       {playingPlaylistTitle}
                     </span>
                   )}
-                  <span className="truncate text-[#b4c6d9]">
+                  <span className="truncate text-muted">
                     {currentTrack.animeTitle}
                   </span>
                 </div>
-                <div className="mt-0.5 truncate text-xs font-semibold text-white sm:text-[13px]">
+                <div className="mt-0.5 truncate text-xs font-semibold text-ink sm:text-[13px]">
                   {currentTrack.title}
                 </div>
-                <div className="flex items-center gap-2 truncate text-[11px] text-[#9eb3c8]">
+                <div className="flex items-center gap-2 truncate text-xs text-muted">
                   <span className="truncate">{currentTrack.artist}</span>
                   {safeDuration > 0 && (
-                    <span className="shrink-0 text-[10px] tabular-nums text-[#7890a8]">
+                    <span className="shrink-0 text-[11px] tabular-nums text-subtle">
                       {formatTime(clampedTime)} / {formatTime(safeDuration)}
                     </span>
                   )}
@@ -1089,7 +1442,7 @@ export function PlaylistPlayer({
                   disabled={activeIndex <= 0}
                   aria-label="이전 곡"
                   title="이전 곡 (Shift+←)"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15 disabled:opacity-35"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink disabled:opacity-35"
                 >
                   <SkipBack className="h-3.5 w-3.5" />
                 </button>
@@ -1100,7 +1453,7 @@ export function PlaylistPlayer({
                   disabled={!currentVideoId}
                   aria-label={isPlaying ? "일시정지" : "재생"}
                   title="재생 / 일시정지 (Space)"
-                  className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-[#e6ecf2] px-3 text-xs font-semibold text-[#0b111a] transition hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex h-8 items-center gap-1 rounded-[2px] bg-accent px-3 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-40"
                 >
                   {isPlaying ? (
                     <Pause className="h-3.5 w-3.5 fill-current" />
@@ -1115,7 +1468,7 @@ export function PlaylistPlayer({
                   disabled={activeIndex >= tracks.length - 1 && !repeatAll}
                   aria-label="다음 곡"
                   title="다음 곡 (Shift+→)"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15 disabled:opacity-35"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink disabled:opacity-35"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                 </button>
@@ -1127,18 +1480,28 @@ export function PlaylistPlayer({
                   title="전곡 반복"
                   className={`hidden h-8 w-8 items-center justify-center rounded-[2px] border transition sm:inline-flex ${
                     repeatAll
-                      ? "border-[#e6ecf2] bg-white/15 text-white"
-                      : "border-white/15 bg-white/5 text-[#9eb3c8] hover:bg-white/10"
+                      ? "border-accent-border bg-accent-soft-strong text-ink"
+                      : "border-hairline bg-paper text-muted hover:border-ink hover:text-ink"
                   }`}
                 >
                   <Repeat className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setViewMode("panel")}
+                  className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-hairline bg-paper px-2 text-xs font-medium text-ink-soft transition hover:border-ink hover:text-ink"
+                  title="우측 뮤직앱 배너 모드"
+                >
+                  <PanelRight className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">뮤직앱</span>
                 </button>
 
                 {isDocked ? (
                   <button
                     type="button"
                     onClick={scrollToPlayerAnchor}
-                    className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-white/15 bg-white/5 px-2 text-[11px] font-medium text-[#d3dce6] transition hover:bg-white/15"
+                    className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-hairline bg-paper px-2 text-xs font-medium text-ink-soft transition hover:border-ink hover:text-ink"
                     title={
                       forceDocked && onBackToSetlist
                         ? "셋리 화면으로 돌아가기"
@@ -1153,8 +1516,8 @@ export function PlaylistPlayer({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setMinimized(false)}
-                    className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-white/15 bg-white/5 px-2 text-[11px] font-medium text-[#d3dce6] transition hover:bg-white/15"
+                    onClick={() => setViewMode("full")}
+                    className="inline-flex h-8 items-center gap-1 rounded-[2px] border border-hairline bg-paper px-2 text-xs font-medium text-ink-soft transition hover:border-ink hover:text-ink"
                     title="영상 펼치기"
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
@@ -1166,7 +1529,7 @@ export function PlaylistPlayer({
                   type="button"
                   onClick={onClosePlayer}
                   aria-label="플레이어 닫기"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#9eb3c8] transition hover:bg-white/15 hover:text-white"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-hairline bg-paper text-muted transition hover:border-ink hover:text-ink"
                   title="플레이어 닫기"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1177,16 +1540,16 @@ export function PlaylistPlayer({
             /* Full Mode */
             <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 p-4">
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-[#d3dce6]">
+                    <span className="font-medium text-ink-soft">
                       {currentTrack.animeTitle}
                     </span>
-                    <span className="rounded-[2px] border border-white/15 px-1.5 py-0.5 text-[10px] text-[#9eb3c8]">
+                    <span className="rounded-[2px] border border-hairline bg-paper px-1.5 py-0.5 text-[11px] text-muted">
                       {currentTrack.themeLabel}
                     </span>
                     {currentTrack.setlistSection && (
-                      <span className="text-[#90a5bc]">
+                      <span className="text-subtle">
                         · {currentTrack.setlistSection}
                       </span>
                     )}
@@ -1201,11 +1564,11 @@ export function PlaylistPlayer({
                           onClick={() => handleCycleCandidate(-1)}
                           title="이전 영상 후보 미리보기"
                           aria-label="이전 영상 후보"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink"
                         >
                           <ChevronLeft className="h-3.5 w-3.5" />
                         </button>
-                        <span className="px-1 text-[10px] tabular-nums text-[#9eb3c8]">
+                        <span className="px-1 text-[11px] tabular-nums text-muted">
                           후보 {currentCandidateIdx + 1}/{candidatePool.length}
                         </span>
                         <button
@@ -1213,7 +1576,7 @@ export function PlaylistPlayer({
                           onClick={() => handleCycleCandidate(1)}
                           title="다음 영상 후보 미리보기"
                           aria-label="다음 영상 후보"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink"
                         >
                           <ChevronRight className="h-3.5 w-3.5" />
                         </button>
@@ -1225,7 +1588,7 @@ export function PlaylistPlayer({
                       disabled={searchingMore}
                       onClick={() => void handleSearchMoreCandidates()}
                       title="다른 YouTube 영상 후보 더 검색"
-                      className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-white/15 bg-white/5 px-2 text-[10px] font-medium text-[#d3dce6] transition hover:bg-white/15 disabled:opacity-45"
+                      className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-hairline bg-paper px-2 text-[11px] font-medium text-ink-soft transition hover:border-ink hover:text-ink disabled:opacity-45"
                     >
                       {searchingMore ? (
                         <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -1241,7 +1604,7 @@ export function PlaylistPlayer({
                           type="button"
                           disabled={confirming}
                           onClick={() => void handleConfirmCandidate()}
-                          className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-[#5cc4a2] px-2 text-[10px] font-bold text-[#0b111a] transition hover:opacity-90 disabled:opacity-50"
+                          className="inline-flex h-6 items-center gap-1 rounded-[2px] bg-pos px-2 text-[11px] font-bold text-white transition hover:opacity-90 disabled:opacity-50 dark:text-[#0b111a]"
                           title="이 영상으로 링크와 캐시를 영구 확정"
                         >
                           {confirming ? (
@@ -1257,7 +1620,7 @@ export function PlaylistPlayer({
                             setPreviewState(null);
                             setNotice(null);
                           }}
-                          className="inline-flex h-6 items-center rounded-[2px] border border-white/15 px-1.5 text-[10px] text-[#9eb3c8] hover:text-white"
+                          className="inline-flex h-6 items-center rounded-[2px] border border-hairline bg-paper px-1.5 text-[11px] text-muted hover:border-ink hover:text-ink"
                         >
                           취소
                         </button>
@@ -1266,22 +1629,22 @@ export function PlaylistPlayer({
                   </div>
                 </div>
 
-                <h3 className="mt-1 truncate text-base font-bold text-white">
+                <h3 className="mt-1 truncate text-base font-bold text-ink">
                   {currentTrack.title}
                 </h3>
-                <p className="truncate text-xs text-[#9eb3c8]">
+                <p className="truncate text-xs text-muted">
                   {currentTrack.artist}
                 </p>
               </div>
 
               {displayedNotice && (
-                <div className="flex items-center justify-between gap-2 rounded-[2px] border border-[#e2b561]/30 bg-[#e2b561]/10 px-2.5 py-1.5 text-[11px] text-[#e2b561]">
+                <div className="flex items-center justify-between gap-2 rounded-[2px] border border-warn/30 bg-warn-soft px-2.5 py-1.5 text-xs text-warn">
                   <span className="truncate">{displayedNotice}</span>
                   <a
                     href={currentTrack.youtubeMusicUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:text-white"
+                    className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:opacity-80"
                   >
                     YT Music <ExternalLink className="h-2.5 w-2.5" />
                   </a>
@@ -1307,16 +1670,16 @@ export function PlaylistPlayer({
                   onTouchEnd={(e) =>
                     handleSeekCommit(Number((e.target as HTMLInputElement).value))
                   }
-                  className="h-1 w-full cursor-pointer accent-[#e6ecf2] disabled:cursor-default disabled:opacity-40"
+                  className="h-1 w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-40"
                 />
-                <div className="flex items-center justify-between text-[10px] tabular-nums text-[#90a5bc]">
+                <div className="flex items-center justify-between text-[11px] tabular-nums text-subtle">
                   <span>{formatTime(clampedTime)}</span>
                   <span>{safeDuration > 0 ? formatTime(safeDuration) : "--:--"}</span>
                 </div>
               </div>
 
               {/* Transport + Volume + Up Next */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2.5">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -1324,7 +1687,7 @@ export function PlaylistPlayer({
                     disabled={activeIndex <= 0}
                     aria-label="이전 곡"
                     title="이전 곡 (Shift+←)"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15 disabled:opacity-35"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink disabled:opacity-35"
                   >
                     <SkipBack className="h-3.5 w-3.5" />
                   </button>
@@ -1334,7 +1697,7 @@ export function PlaylistPlayer({
                     onClick={handleTogglePlayPause}
                     disabled={!currentVideoId}
                     title="재생 / 일시정지 (Space)"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] bg-[#e6ecf2] px-3.5 text-xs font-semibold text-[#0b111a] transition hover:opacity-90 disabled:opacity-40"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] bg-accent px-3.5 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-40"
                   >
                     {isPlaying ? (
                       <>
@@ -1355,7 +1718,7 @@ export function PlaylistPlayer({
                     disabled={activeIndex >= tracks.length - 1 && !repeatAll}
                     aria-label="다음 곡"
                     title="다음 곡 (Shift+→)"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-white/15 bg-white/5 text-[#d3dce6] transition hover:bg-white/15 disabled:opacity-35"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-hairline bg-paper text-ink-soft transition hover:border-ink hover:text-ink disabled:opacity-35"
                   >
                     <SkipForward className="h-3.5 w-3.5" />
                   </button>
@@ -1365,10 +1728,10 @@ export function PlaylistPlayer({
                     onClick={onToggleRepeatAll}
                     aria-pressed={repeatAll}
                     title="전곡 반복"
-                    className={`inline-flex h-8 items-center gap-1 rounded-[2px] border px-2.5 text-[11px] font-medium transition ${
+                    className={`inline-flex h-8 items-center gap-1 rounded-[2px] border px-2.5 text-xs font-medium transition ${
                       repeatAll
-                        ? "border-[#e6ecf2] bg-white/15 text-white"
-                        : "border-white/15 bg-white/5 text-[#9eb3c8] hover:bg-white/10"
+                        ? "border-accent-border bg-accent-soft-strong text-ink"
+                        : "border-hairline bg-paper text-muted hover:border-ink hover:text-ink"
                     }`}
                   >
                     <Repeat className="h-3.5 w-3.5" />
@@ -1382,7 +1745,7 @@ export function PlaylistPlayer({
                     type="button"
                     onClick={handleToggleMute}
                     aria-label={muted ? "음소거 해제" : "음소거"}
-                    className="rounded-[2px] p-1 text-[#9eb3c8] transition hover:text-white"
+                    className="rounded-[2px] p-1 text-muted transition hover:text-ink"
                   >
                     {muted || volume === 0 ? (
                       <VolumeX className="h-3.5 w-3.5" />
@@ -1398,15 +1761,15 @@ export function PlaylistPlayer({
                     value={muted ? 0 : volume}
                     aria-label="볼륨"
                     onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    className="h-1 w-20 cursor-pointer accent-[#e6ecf2]"
+                    className="h-6 w-20 cursor-pointer accent-accent"
                   />
                 </div>
 
-                <div className="min-w-0 text-right text-[11px] text-[#90a5bc]">
+                <div className="min-w-0 text-right text-xs text-subtle">
                   {nextTrack ? (
                     <span className="block truncate">
                       다음:{" "}
-                      <strong className="font-medium text-[#d3dce6]">
+                      <strong className="font-medium text-ink-soft">
                         {nextTrack.title}
                       </strong>
                     </span>

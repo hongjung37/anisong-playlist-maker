@@ -11,6 +11,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { MiniArc } from "@/components/MiniArc";
 import type {
   AuthStatus,
   CustomPreset,
@@ -85,7 +86,8 @@ export function ArchiveView({
           <div className="flex items-center gap-2">
             <Info className="h-4 w-4 shrink-0 text-ink" />
             <span>
-              저장된 계정 데이터가 있습니다. YouTube 계정을 연결하면 이전 보관함과 취향 DNA를 바로 불러올 수 있습니다.
+              저장된 계정 데이터가 있습니다. YouTube 계정을 연결하면 이전
+              보관함과 취향 DNA를 바로 불러올 수 있습니다.
             </span>
           </div>
           {authStatus?.youtubeConfigured && (
@@ -108,7 +110,7 @@ export function ArchiveView({
               최근 생성 셋리
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              최대 50개까지 보관되며, 고정한 셋리는 자동 정리되지 않습니다.
+              최근 50개까지 보관합니다. 고정한 셋리는 지워지지 않습니다.
             </p>
           </div>
 
@@ -130,7 +132,7 @@ export function ArchiveView({
                   type="button"
                   aria-pressed={pinnedOnly}
                   onClick={() => setPinnedOnly((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 rounded-[2px] border px-2.5 py-1 text-[11px] font-medium tabular-nums transition ${
+                  className={`inline-flex items-center gap-1 rounded-[2px] border px-2.5 py-1 text-xs font-medium tabular-nums transition ${
                     pinnedOnly
                       ? "border-accent bg-accent text-accent-contrast"
                       : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -175,7 +177,9 @@ export function ArchiveView({
         ) : (
           <ul className="divide-y divide-hairline">
             {filteredHistory.map((entry) => {
-              const isActive = playlist?.title === entry.title;
+              const isActive =
+                playlist?.title === entry.title &&
+                playlist.tracks[0]?.id === entry.playlist.tracks[0]?.id;
               return (
                 <li
                   key={entry.id}
@@ -184,26 +188,32 @@ export function ArchiveView({
                   <button
                     type="button"
                     onClick={() => onOpenHistoryPlaylist(entry.playlist)}
-                    className="min-w-0 flex-1 px-2 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-4 px-2 text-left"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      {entry.pinned && (
-                        <Pin
-                          className="h-3 w-3 shrink-0 text-ink"
-                          aria-label="고정된 셋리"
-                        />
-                      )}
-                      <span className="truncate text-sm font-semibold text-ink">
-                        {entry.title}
-                      </span>
-                      {isActive && (
-                        <span className="shrink-0 rounded-[2px] border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink">
-                          현재 열림
+                    <MiniArc
+                      tracks={entry.playlist.tracks}
+                      className="h-10 w-20 shrink-0 sm:w-28"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {entry.pinned && (
+                          <Pin
+                            className="h-3 w-3 shrink-0 text-ink"
+                            aria-label="고정된 셋리"
+                          />
+                        )}
+                        <span className="truncate text-sm font-semibold text-ink">
+                          {entry.title}
                         </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-muted">
-                      {entry.playlist.description}
+                        {isActive && (
+                          <span className="shrink-0 rounded-[2px] border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-ink">
+                            현재 열림
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-muted">
+                        {entry.playlist.description}
+                      </div>
                     </div>
                   </button>
 
@@ -225,7 +235,7 @@ export function ArchiveView({
                           })
                         }
                         title="이 셋리를 만든 조건으로 다시 뽑기"
-                        className="hidden items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-[11px] font-medium text-muted opacity-0 transition hover:border-ink hover:text-ink group-hover:opacity-100 sm:inline-flex"
+                        className="hidden items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-xs font-medium text-muted opacity-0 transition hover:border-ink hover:text-ink group-hover:opacity-100 sm:inline-flex"
                       >
                         <RotateCw className="h-3 w-3" />
                         다시 뽑기
@@ -282,7 +292,8 @@ export function ArchiveView({
 
         {customPresets.length === 0 ? (
           <p className="py-8 text-center text-xs text-muted">
-            조건 빌더에서 &lsquo;조건 저장&rsquo;을 눌러 나만의 프리셋을 보관할 수 있습니다.
+            조건 빌더에서 &lsquo;조건 저장&rsquo;을 눌러 나만의 프리셋을 보관할
+            수 있습니다.
           </p>
         ) : (
           <ul className="divide-y divide-hairline">

@@ -11,47 +11,49 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Pause,
   Play,
   Plus,
   Search,
+  Share2,
   Shuffle,
   SlidersHorizontal,
+  TrendingUp,
+  Undo2,
   X,
   XCircle,
 } from "lucide-react";
 import { TrackCoverGrid } from "@/components/TrackCoverGrid";
 import { TrackRow } from "@/components/TrackRow";
 import type { ToastState } from "@/components/UndoToast";
+import { GenerationProgress } from "@/components/GenerationProgress";
+import { AutoGrowTextarea } from "@/components/ui/AutoGrowTextarea";
+import { returnFocusToMenuButton } from "@/components/ui/menu-focus";
+import { SetlistArcChart } from "@/components/SetlistArcChart";
+import {
+  arrangeByArc,
+  captureOrder,
+  insertByArc,
+  keepSectionsInPlace,
+  moveTrack,
+  restoreOrder,
+} from "@/lib/setlist-arc";
+import { shouldIgnoreShortcut } from "@/lib/shortcuts";
 import {
   getVisibleTrackEntries,
+  replaceTrack,
   shuffleTracks,
 } from "@/lib/playlist-utils";
 import type {
   AuthStatus,
   GeneratedPlaylist,
   GenerationProgressState,
-  GenerationStage,
   PlaylistExportResponse,
   PlaylistGenerateRequest,
   PlaylistTrack,
   ThemeType,
+  TrackPosition,
 } from "@/types/playlist";
-
-const GENERATION_STEPS: Array<{ stage: GenerationStage; label: string }> = [
-  { stage: "curating", label: "선곡" },
-  { stage: "enriching_anilist", label: "출처 · 커버" },
-  { stage: "enriching_youtube", label: "영상 확인" },
-  { stage: "saving", label: "저장" },
-];
-
-const STAGE_ORDER: GenerationStage[] = [
-  "preparing",
-  "curating",
-  "enriching_anilist",
-  "enriching_youtube",
-  "saving",
-  "done",
-];
 
 const THEME_FILTER_LABELS: Partial<Record<ThemeType, string>> = {
   OP: "OP",
@@ -85,28 +87,49 @@ function summarizeSourceRequest(
   return parts.join(" · ");
 }
 
-interface PlaylistWorkspaceProps {
+interface PlaylistWorkspaceProps extends Omit<SetlistEditorProps, "playlist"> {
   playlist: GeneratedPlaylist | null;
   loading: boolean;
   generationProgress?: GenerationProgressState | null;
-  authStatus: AuthStatus | null;
-  activeTrackId: string | null;
-  isPlaying: boolean;
-  onSelectTrack: (trackId: string) => void;
-  onTogglePlayPause: () => void;
-  onReplaceActiveTrack: (nextTrackId: string | null, stopPlaying?: boolean) => void;
-  onUpdatePlaylist: (updated: GeneratedPlaylist) => void;
-  onNotify?: (toast: Omit<ToastState, "id">) => void;
-  onKnownTracksChanged?: () => void;
-  onGenerateSpinoff?: (request: PlaylistGenerateRequest) => void;
-  onOpenSetup: () => void;
-  onOpenBuilder?: () => void;
 }
 
 export function PlaylistWorkspace({
   playlist,
   loading,
   generationProgress = null,
+  ...editorProps
+}: PlaylistWorkspaceProps) {
+  if (loading) return <GenerationProgress progress={generationProgress} />;
+  if (!playlist) return null;
+  return <SetlistEditor playlist={playlist} {...editorProps} />;
+}
+
+interface SetlistEditorProps {
+  playlist: GeneratedPlaylist;
+  authStatus: AuthStatus | null;
+  activeTrackId: string | null;
+  isPlaying: boolean;
+  onSelectTrack: (trackId: string) => void;
+  onTogglePlayPause: () => void;
+  onReplaceActiveTrack: (
+    nextTrackId: string | null,
+    stopPlaying?: boolean
+  ) => void;
+  onUpdatePlaylist: (updated: GeneratedPlaylist) => void;
+  /** 가장 최근 셋리를 고친다. 그 사이 다른 셋리로 넘어갔으면 false. */
+  onEditLatest: (
+    edit: (latest: GeneratedPlaylist) => GeneratedPlaylist
+  ) => boolean;
+  onNotify?: (toast: Omit<ToastState, "id">) => void;
+  onKnownTracksChanged?: () => void;
+  onGenerateSpinoff?: (request: PlaylistGenerateRequest) => void;
+  onOpenSetup: () => void;
+  onOpenBuilder?: () => void;
+  onOpenShare: () => void;
+}
+
+function SetlistEditor({
+  playlist,
   authStatus,
   activeTrackId,
   isPlaying,
@@ -114,12 +137,14 @@ export function PlaylistWorkspace({
   onTogglePlayPause,
   onReplaceActiveTrack,
   onUpdatePlaylist,
+  onEditLatest,
   onNotify,
   onKnownTracksChanged,
   onGenerateSpinoff,
   onOpenSetup,
   onOpenBuilder,
-}: PlaylistWorkspaceProps) {
+  onOpenShare,
+}: SetlistEditorProps) {
   const [copied, setCopied] = useState(false);
 
   const [ytPrivacy, setYtPrivacy] = useState<"private" | "unlisted" | "public">(
@@ -157,6 +182,9 @@ export function PlaylistWorkspace({
   const [onlyUnknown, setOnlyUnknown] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [expandedTrackId, setExpandedTrackId] = useState<string | null>(null);
+  const [showArc, setShowArc] = useState(true);
 
   const saveMenuRef = useRef<HTMLDivElement | null>(null);
   const utilityMenuRef = useRef<HTMLDivElement | null>(null);
@@ -177,6 +205,7 @@ export function PlaylistWorkspace({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        returnFocusToMenuButton();
         setSaveMenuOpen(false);
         setUtilityMenuOpen(false);
         setOpenActionMenuTrackId(null);
@@ -191,65 +220,6 @@ export function PlaylistWorkspace({
     };
   }, []);
 
-  if (loading) {
-    const activeStage = generationProgress?.stage ?? "preparing";
-    const activeStageIndex = STAGE_ORDER.indexOf(activeStage);
-    const percent = generationProgress?.percent ?? 15;
-
-    return (
-      <div className="flex min-h-[420px] flex-col items-center justify-center border-y border-hairline py-16 text-center">
-        <Loader2 className="mb-4 h-6 w-6 animate-spin text-ink" />
-        <h3 className="text-lg font-bold tracking-[-0.02em] text-ink">
-          {generationProgress?.message ?? "셋리를 구성하는 중입니다"}
-        </h3>
-        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted">
-          {generationProgress?.detail ??
-            "원어 곡명과 로마자 표기, 작품 커버 아트를 맞춰 정리하고 있습니다."}
-        </p>
-
-        <div className="mt-7 w-full max-w-md space-y-4">
-          <div className="h-[2px] w-full overflow-hidden bg-hairline">
-            <div
-              className="h-full bg-accent transition-all duration-300"
-              style={{ width: `${Math.min(100, Math.max(5, percent))}%` }}
-            />
-          </div>
-
-          <div className="flex items-center justify-between text-[11px]">
-            {GENERATION_STEPS.map((step) => {
-              const stepIdx = STAGE_ORDER.indexOf(step.stage);
-              const isDone = activeStageIndex > stepIdx;
-              const isCurrent = activeStageIndex === stepIdx;
-              return (
-                <div
-                  key={step.stage}
-                  className={`inline-flex items-center gap-1.5 transition ${
-                    isDone
-                      ? "font-medium text-pos"
-                      : isCurrent
-                        ? "font-semibold text-ink"
-                        : "text-subtle"
-                  }`}
-                >
-                  {isDone ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0" />
-                  ) : isCurrent ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                  ) : (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-hairline-strong" />
-                  )}
-                  <span>{step.label}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (!playlist) return null;
-
   const canResolveYouTube = Boolean(
     authStatus?.youtubeConnected || authStatus?.youtubeApiKeyConfigured
   );
@@ -257,6 +227,12 @@ export function PlaylistWorkspace({
     activeTrackId && playlist.tracks.some((t) => t.id === activeTrackId)
       ? activeTrackId
       : null;
+
+  // 응답을 기다리는 동안 재생이 다른 곡으로 넘어갈 수 있어 그때그때 읽는다.
+  const activeTrackIdRef = useRef(effectiveActiveTrackId);
+  useEffect(() => {
+    activeTrackIdRef.current = effectiveActiveTrackId;
+  });
 
   const handlePlayOrToggle = (trackId: string, isCurrent: boolean) => {
     if (isCurrent) {
@@ -266,36 +242,89 @@ export function PlaylistWorkspace({
     }
   };
 
-  const moveTrack = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= playlist.tracks.length) return;
-    const next = [...playlist.tracks];
-    [next[index], next[target]] = [next[target], next[index]];
-    onUpdatePlaylist({ ...playlist, tracks: next });
+  const reorderTracks = (from: number, to: number) => {
+    const next = moveTrack(playlist.tracks, from, to);
+    if (next !== playlist.tracks) {
+      onUpdatePlaylist({ ...playlist, tracks: next });
+    }
   };
 
-  const reorderTracks = (fromIdx: number, toIdx: number) => {
-    if (
-      fromIdx === toIdx ||
-      fromIdx < 0 ||
-      toIdx < 0 ||
-      fromIdx >= playlist.tracks.length ||
-      toIdx >= playlist.tracks.length
-    ) {
+  /**
+   * 되돌리기를 붙인 순서 변경. 셔플과 흐름 다듬기가 함께 쓴다.
+   * 되돌릴 때는 그 사이 찾은 영상 같은 변경을 지우지 않도록 순서만 돌려놓는다.
+   */
+  const replaceOrder = (
+    tracks: PlaylistTrack[],
+    message: string,
+    orderBeforeArrange: TrackPosition[] | undefined
+  ) => {
+    const previousOrder = captureOrder(playlist.tracks);
+    const previousSaved = playlist.orderBeforeArrange;
+    onUpdatePlaylist({ ...playlist, tracks, orderBeforeArrange });
+    onNotify?.({
+      message,
+      onUndo: () =>
+        onEditLatest((latest) => ({
+          ...latest,
+          tracks: restoreOrder(latest.tracks, previousOrder),
+          orderBeforeArrange: previousSaved,
+        })),
+    });
+  };
+
+  const handleArrange = () => {
+    const arranged = arrangeByArc(playlist.tracks);
+    const unchanged = arranged.every(
+      (track, i) =>
+        track.id === playlist.tracks[i].id &&
+        track.setlistSection === playlist.tracks[i].setlistSection
+    );
+    if (unchanged) {
+      onNotify?.({ message: "이미 흐름에 맞게 정렬되어 있습니다." });
       return;
     }
-    const next = [...playlist.tracks];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    onUpdatePlaylist({ ...playlist, tracks: next });
+    replaceOrder(
+      arranged,
+      "오프닝에서 앵콜까지 순서를 다듬었습니다.",
+      // 다듬은 뒤 몇 곡을 옮기고 또 다듬어도 처음 순서로 돌아갈 수 있어야 한다.
+      playlist.orderBeforeArrange ?? captureOrder(playlist.tracks)
+    );
+  };
+
+  const handleRestoreOrder = () => {
+    if (!playlist.orderBeforeArrange) return;
+    replaceOrder(
+      restoreOrder(playlist.tracks, playlist.orderBeforeArrange),
+      "흐름을 다듬기 전 순서로 되돌렸습니다.",
+      undefined
+    );
+  };
+
+  /** 곡을 선택하고, 그 행이 화면에 보이도록 옮긴다. */
+  const focusTrack = (trackId: string, options?: { expand?: boolean }) => {
+    setSelectedTrackId(trackId);
+    if (options?.expand) {
+      setViewMode("list");
+      setThemeFilter("ALL");
+      setSearchQuery("");
+      setOnlyUnknown(false);
+      setExpandedTrackId(trackId);
+    }
+    // 상세 카드가 펼쳐진 다음 위치를 잡는다.
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`track-row-${trackId}`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({
+        behavior: "smooth",
+        block: options?.expand ? "center" : "nearest",
+      });
+    });
   };
 
   const handleRerollTrack = async (track: PlaylistTrack, hint?: string) => {
     setOpenActionMenuTrackId(null);
     setRerollingTrackId(track.id);
     setTrackActionError(null);
-    const snapshotPlaylist = playlist;
-    const wasActive = effectiveActiveTrackId === track.id;
 
     try {
       const res = await fetch("/api/playlist/reroll", {
@@ -316,28 +345,31 @@ export function PlaylistWorkspace({
       }
 
       const replacement = data.track;
-      const nextTracks = playlist.tracks.map((t) =>
-        t.id === track.id ? replacement : t
-      );
-      const updatedPlaylist = { ...playlist, tracks: nextTracks };
-      onUpdatePlaylist(updatedPlaylist);
-      if (wasActive) {
+      // 교체는 수십 초가 걸린다. 그동안 바뀐 순서나 제목 위에 반영한다.
+      let stillThere = false;
+      const applied = onEditLatest((latest) => {
+        stillThere = latest.tracks.some((t) => t.id === track.id);
+        return stillThere ? replaceTrack(latest, track.id, replacement) : latest;
+      });
+      if (!applied) return;
+      if (!stillThere) {
+        onNotify?.({
+          message: `「${track.title}」 곡이 그 사이 빠져 교체하지 않았습니다.`,
+        });
+        return;
+      }
+      setSelectedTrackId((prev) => (prev === track.id ? replacement.id : prev));
+      setExpandedTrackId((prev) => (prev === track.id ? replacement.id : prev));
+      if (activeTrackIdRef.current === track.id) {
         onReplaceActiveTrack(replacement.id);
       }
       onNotify?.({
         message: `「${track.title}」 → 「${replacement.title}」 교체됨`,
         onUndo: () => {
-          onUpdatePlaylist({
-            ...updatedPlaylist,
-            tracks: updatedPlaylist.tracks.map((t) =>
-              t.id === replacement.id ? track : t
-            ),
-          });
-          if (wasActive) {
+          onEditLatest((latest) => replaceTrack(latest, replacement.id, track));
+          if (activeTrackIdRef.current === replacement.id) {
             onReplaceActiveTrack(track.id);
           }
-          // Restore original title/desc if unchanged
-          void snapshotPlaylist;
         },
       });
     } catch (err) {
@@ -376,16 +408,18 @@ export function PlaylistWorkspace({
         throw new Error(data.error || "아는 곡 저장에 실패했습니다.");
       }
 
-      onUpdatePlaylist({
-        ...playlist,
-        tracks: playlist.tracks.map((t) =>
+      onEditLatest((latest) => ({
+        ...latest,
+        tracks: latest.tracks.map((t) =>
           t.id === track.id ? { ...t, inUserLibrary: nextKnown } : t
         ),
-      });
+      }));
       onKnownTracksChanged?.();
     } catch (err) {
       setTrackActionError(
-        err instanceof Error ? err.message : "아는 곡 등록 중 오류가 발생했습니다."
+        err instanceof Error
+          ? err.message
+          : "아는 곡 등록 중 오류가 발생했습니다."
       );
     } finally {
       setTogglingKnownTrackId(null);
@@ -413,14 +447,33 @@ export function PlaylistWorkspace({
         throw new Error(data.error || "곡 추가에 실패했습니다.");
       }
 
-      onUpdatePlaylist({
-        ...playlist,
-        tracks: [...playlist.tracks, ...data.tracks],
+      const added = data.tracks;
+      const addedIds = new Set(added.map((t) => t.id));
+      let tracks: PlaylistTrack[] = [];
+      const applied = onEditLatest((latest) => {
+        tracks = insertByArc(latest.tracks, added);
+        return { ...latest, tracks };
       });
+      if (!applied) return;
       setExtendInstruction("");
+
+      const perSection = new Map<string, number>();
+      for (const track of tracks) {
+        if (!addedIds.has(track.id)) continue;
+        const section = track.setlistSection ?? "셋리";
+        perSection.set(section, (perSection.get(section) ?? 0) + 1);
+      }
+      const summary = Array.from(perSection)
+        .map(([section, count]) => `${section} ${count}곡`)
+        .join(", ");
       onNotify?.({
         tone: "ok",
-        message: `${data.tracks.length}곡이 셋리에 추가되었습니다.`,
+        message: `${added.length}곡을 추가했습니다: ${summary}`,
+        onUndo: () =>
+          onEditLatest((latest) => ({
+            ...latest,
+            tracks: latest.tracks.filter((t) => !addedIds.has(t.id)),
+          })),
       });
     } catch (err) {
       setTrackActionError(
@@ -439,10 +492,13 @@ export function PlaylistWorkspace({
     if (!removedTrack) return;
 
     const next = playlist.tracks.filter((t) => t.id !== trackId);
-    const updatedPlaylist = { ...playlist, tracks: next };
     const wasActive = effectiveActiveTrackId === trackId;
 
-    onUpdatePlaylist(updatedPlaylist);
+    onUpdatePlaylist({ ...playlist, tracks: next });
+    if (selectedTrackId === trackId) {
+      const neighbor = next[Math.min(removedIdx, next.length - 1)];
+      if (neighbor) focusTrack(neighbor.id);
+    }
     if (wasActive) {
       if (next.length === 0) {
         onReplaceActiveTrack(null, true);
@@ -455,11 +511,15 @@ export function PlaylistWorkspace({
     onNotify?.({
       message: `「${removedTrack.title}」 삭제됨`,
       onUndo: () => {
-        const restored = [...next];
-        const at = Math.min(removedIdx, restored.length);
-        restored.splice(at, 0, removedTrack);
-        onUpdatePlaylist({ ...updatedPlaylist, tracks: restored });
-        if (wasActive) {
+        const applied = onEditLatest((latest) => ({
+          ...latest,
+          tracks: [
+            ...latest.tracks.slice(0, removedIdx),
+            removedTrack,
+            ...latest.tracks.slice(removedIdx),
+          ],
+        }));
+        if (applied && wasActive) {
           onReplaceActiveTrack(removedTrack.id);
         }
       },
@@ -486,9 +546,15 @@ export function PlaylistWorkspace({
           `${i + 1}. ${t.title} - ${t.artist} [${t.animeTitle} ${t.themeLabel}]`
       ),
     ];
-    await navigator.clipboard.writeText(lines.join("\n"));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onNotify?.({
+        message: "브라우저가 복사를 막았습니다. 주소창의 권한을 확인해 주세요.",
+      });
+    }
   };
 
   const downloadFile = (filename: string, content: string, mime: string) => {
@@ -578,22 +644,6 @@ export function PlaylistWorkspace({
   const showSpotify = Boolean(authStatus?.spotifyConnected);
   const conditionSummary = summarizeSourceRequest(playlist.sourceRequest);
 
-  const arcSections: Array<{
-    section: string;
-    count: number;
-    firstTrackId: string;
-  }> = [];
-  for (const track of playlist.tracks) {
-    const sec = track.setlistSection?.trim();
-    if (!sec) continue;
-    const last = arcSections[arcSections.length - 1];
-    if (last && last.section === sec) {
-      last.count += 1;
-    } else {
-      arcSections.push({ section: sec, count: 1, firstTrackId: track.id });
-    }
-  }
-
   const availableThemeTypes = Array.from(
     new Set(playlist.tracks.map((t) => t.themeType))
   );
@@ -626,11 +676,100 @@ export function PlaylistWorkspace({
 
   const handleShuffleTracks = () => {
     if (playlist.tracks.length < 2) return;
-    onUpdatePlaylist({
-      ...playlist,
-      tracks: shuffleTracks(playlist.tracks, effectiveActiveTrackId),
-    });
+    replaceOrder(
+      keepSectionsInPlace(
+        playlist.tracks,
+        shuffleTracks(playlist.tracks, effectiveActiveTrackId)
+      ),
+      "순서를 섞었습니다.",
+      playlist.orderBeforeArrange
+    );
   };
+
+  const hasPlayableTrack =
+    canResolveYouTube || playlist.tracks.some((t) => t.youtubeVideoId);
+  const isPublicSite = authStatus?.deploymentMode === "public";
+
+  const handleShortcut = (event: KeyboardEvent) => {
+    if (shouldIgnoreShortcut(event)) return;
+    // 한글 입력 상태에서도 동작하도록 글자가 아니라 키 위치로 판단한다.
+    const { code, shiftKey } = event;
+    // 누르고 있을 때 반복해도 되는 것은 이동뿐이다. X가 반복되면 곡이 줄줄이 빠진다.
+    if (event.repeat && code !== "KeyJ" && code !== "KeyK") return;
+    const run = (action: () => void) => {
+      event.preventDefault();
+      action();
+    };
+
+    if (code === "KeyS" && !shiftKey) return run(onOpenShare);
+    if (code === "KeyG" && !shiftKey) {
+      return run(() =>
+        setViewMode((prev) => (prev === "list" ? "covers" : "list"))
+      );
+    }
+
+    const position = visibleEntries.findIndex(
+      ({ track }) => track.id === selectedTrackId
+    );
+    const selected = visibleEntries[position]?.track;
+
+    if (code === "KeyJ" || code === "KeyK") {
+      const step = code === "KeyJ" ? 1 : -1;
+      if (shiftKey) {
+        if (!selected || isFiltered) return;
+        const from = visibleEntries[position].index;
+        return run(() => {
+          reorderTracks(from, from + step);
+          focusTrack(selected.id);
+        });
+      }
+      const target =
+        position < 0
+          ? visibleEntries[0]
+          : visibleEntries[
+              Math.min(visibleEntries.length - 1, Math.max(0, position + step))
+            ];
+      if (target) return run(() => focusTrack(target.track.id));
+      return;
+    }
+
+    if (!selected || shiftKey) return;
+    if (code === "Enter") {
+      // 버튼과 링크 위에서는 원래 동작에 맡긴다.
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "BUTTON" || tag === "A") return;
+      return run(() => {
+        setViewMode("list");
+        setExpandedTrackId((prev) =>
+          prev === selected.id ? null : selected.id
+        );
+      });
+    }
+    if (code === "KeyP") {
+      if (!selected.youtubeVideoId && !canResolveYouTube) return;
+      return run(() =>
+        handlePlayOrToggle(selected.id, effectiveActiveTrackId === selected.id)
+      );
+    }
+    if (code === "KeyR" && !rerollingTrackId && !extending) {
+      return run(() => void handleRerollTrack(selected));
+    }
+    if (code === "KeyB" && !togglingKnownTrackId) {
+      return run(() => void handleToggleKnown(selected));
+    }
+    if (code === "KeyX") return run(() => removeTrack(selected.id));
+  };
+
+  const handleShortcutRef = useRef(handleShortcut);
+  useEffect(() => {
+    handleShortcutRef.current = handleShortcut;
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) =>
+      handleShortcutRef.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -649,50 +788,64 @@ export function PlaylistWorkspace({
           )}
 
           <div className="min-w-0 flex-1">
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
-              <span className="font-semibold tracking-[0.04em] text-subtle">
-                SETLIST · {String(playlist.tracks.length).padStart(2, "0")} TRACKS
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span className="font-medium text-muted">
+                {playlist.tracks.length}곡
               </span>
               {playlist.mode === "gemini" ? (
-                <span className="rounded-[2px] border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-ink">
+                <span className="rounded-[2px] border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-ink">
                   AI 큐레이션
+                </span>
+              ) : isPublicSite ? (
+                <span className="rounded-[2px] border border-hairline-strong px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                  샘플 셋리
                 </span>
               ) : (
                 <button
                   type="button"
                   onClick={onOpenSetup}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-warn/30 bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn hover:opacity-85"
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-warn/30 bg-warn-soft px-1.5 py-0.5 text-[11px] font-medium text-warn hover:opacity-85"
                 >
-                  <AlertTriangle className="h-3 w-3" /> 샘플 모드 (API 키 설정)
+                  <AlertTriangle className="h-3 w-3" /> 샘플 셋리, AI 키
+                  설정하기
                 </button>
               )}
               {copied && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-pos">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-pos">
                   <Check className="h-3 w-3" /> 목록 복사됨
                 </span>
               )}
             </div>
 
-            <input
-              type="text"
+            <AutoGrowTextarea
               value={playlist.title}
-              onChange={(e) =>
-                onUpdatePlaylist({ ...playlist, title: e.target.value })
-              }
-              aria-label="플레이리스트 제목"
-              className="w-full rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold tracking-[-0.03em] text-ink transition hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[28px]"
-            />
-            <input
-              type="text"
-              value={playlist.description}
+              maxLength={150}
               onChange={(e) =>
                 onUpdatePlaylist({
                   ...playlist,
-                  description: e.target.value,
+                  title: e.target.value.replace(/\n/g, " "),
+                })
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label="플레이리스트 제목"
+              className="rounded-[2px] border border-transparent bg-transparent py-0.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-ink transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none sm:text-[32px]"
+            />
+            <AutoGrowTextarea
+              value={playlist.description}
+              maxLength={2000}
+              onChange={(e) =>
+                onUpdatePlaylist({
+                  ...playlist,
+                  description: e.target.value.replace(/\n/g, " "),
                 })
               }
               aria-label="플레이리스트 설명"
-              className="mt-1 w-full rounded-[2px] border border-transparent bg-transparent py-0.5 text-xs text-muted transition hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
+              className="mt-1 max-w-[80ch] rounded-[2px] border border-transparent bg-transparent py-0.5 text-[13px] leading-relaxed text-muted transition-colors hover:border-hairline focus:border-ink focus:bg-sheet-muted focus:px-1.5 focus:outline-none"
             />
             <p className="mt-3 max-w-[74ch] border-l-2 border-hairline-strong pl-3 text-xs leading-relaxed text-ink-soft">
               {playlist.curatorSummary}
@@ -703,8 +856,8 @@ export function PlaylistWorkspace({
               <button
                 type="button"
                 onClick={onOpenBuilder}
-                className="mt-3 inline-flex max-w-full items-center gap-1.5 text-[11px] text-subtle transition hover:text-ink"
-                title="클릭해 조건 편집 드로어 열기"
+                className="mt-3 inline-flex max-w-full items-center gap-1.5 text-xs text-subtle transition hover:text-ink"
+                title="선곡 조건 열기 (N)"
               >
                 <SlidersHorizontal className="h-3 w-3 shrink-0" />
                 <span className="truncate">{conditionSummary}</span>
@@ -713,24 +866,54 @@ export function PlaylistWorkspace({
 
             {/* Action Strip */}
             <div className="mt-5 flex flex-wrap items-center gap-2">
+              {hasPlayableTrack ? (
+                <button
+                  type="button"
+                  onClick={handlePlayAll}
+                  disabled={playlist.tracks.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-40"
+                >
+                  {effectiveActiveTrackId && isPlaying ? (
+                    <Pause className="h-3.5 w-3.5 fill-current" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  {effectiveActiveTrackId
+                    ? isPlaying
+                      ? "일시정지"
+                      : "이어서 재생"
+                    : "전체 재생"}
+                </button>
+              ) : authStatus?.youtubeConfigured ? (
+                <a
+                  href="/api/auth/youtube/login"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-contrast transition hover:opacity-85"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  YouTube 연결하고 재생
+                </a>
+              ) : null}
+
               <button
                 type="button"
-                onClick={handlePlayAll}
+                onClick={onOpenShare}
                 disabled={playlist.tracks.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-[2px] bg-accent px-3.5 py-2 text-xs font-semibold text-accent-contrast transition hover:opacity-85 disabled:opacity-40"
+                title="공유 (S)"
+                className={`inline-flex items-center gap-1.5 rounded-[2px] px-3.5 py-2 text-[13px] font-semibold transition disabled:opacity-40 ${
+                  hasPlayableTrack || authStatus?.youtubeConfigured
+                    ? "border border-ink text-ink hover:bg-accent-soft"
+                    : "bg-accent text-accent-contrast hover:opacity-85"
+                }`}
               >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                {effectiveActiveTrackId
-                  ? isPlaying
-                    ? "일시정지"
-                    : "이어서 재생"
-                  : "전체 재생"}
+                <Share2 className="h-3.5 w-3.5" />
+                공유
               </button>
 
               {/* Unified Save Dropdown */}
-              <div ref={saveMenuRef} className="relative">
+              <div ref={saveMenuRef} data-menu className="relative">
                 <button
                   type="button"
+                  aria-expanded={saveMenuOpen}
                   onClick={() => setSaveMenuOpen((prev) => !prev)}
                   disabled={exportingPlatform !== null}
                   className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong bg-paper px-3 py-2 text-xs font-medium text-ink transition hover:border-ink hover:bg-accent-soft disabled:opacity-50"
@@ -749,7 +932,7 @@ export function PlaylistWorkspace({
                 </button>
 
                 {saveMenuOpen && (
-                  <div className="ed-fade-in absolute left-0 top-[calc(100%+6px)] z-40 w-72 rounded-[2px] border border-hairline bg-sheet p-3 shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+                  <div className="ed-fade-in absolute left-0 top-[calc(100%+6px)] z-40 w-72 rounded-[2px] border border-hairline bg-sheet p-3 shadow-[var(--shadow-pop)]">
                     <div className="space-y-3 text-xs">
                       <div>
                         <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -768,13 +951,11 @@ export function PlaylistWorkspace({
                             onChange={(e) =>
                               setYtPrivacy(
                                 e.target.value as
-                                  | "private"
-                                  | "unlisted"
-                                  | "public"
+                                  "private" | "unlisted" | "public"
                               )
                             }
                             aria-label="YouTube 공개 설정"
-                            className="rounded-[2px] border border-hairline bg-paper px-1.5 py-0.5 text-[11px] text-ink-soft"
+                            className="rounded-[2px] border border-hairline bg-paper px-1.5 py-0.5 text-xs text-ink-soft"
                           >
                             <option value="private">비공개</option>
                             <option value="unlisted">일부 공개</option>
@@ -831,7 +1012,7 @@ export function PlaylistWorkspace({
                                 setSpPublic(e.target.value === "public")
                               }
                               aria-label="Spotify 공개 설정"
-                              className="rounded-[2px] border border-hairline bg-paper px-1.5 py-0.5 text-[11px] text-ink-soft"
+                              className="rounded-[2px] border border-hairline bg-paper px-1.5 py-0.5 text-xs text-ink-soft"
                             >
                               <option value="private">비공개</option>
                               <option value="public">공개</option>
@@ -876,9 +1057,10 @@ export function PlaylistWorkspace({
               </div>
 
               {/* Copy / File Export Dropdown */}
-              <div ref={utilityMenuRef} className="relative">
+              <div ref={utilityMenuRef} data-menu className="relative">
                 <button
                   type="button"
+                  aria-expanded={utilityMenuOpen}
                   onClick={() => setUtilityMenuOpen((prev) => !prev)}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs font-medium text-muted transition hover:border-ink hover:text-ink"
                 >
@@ -887,7 +1069,7 @@ export function PlaylistWorkspace({
                 </button>
 
                 {utilityMenuOpen && (
-                  <div className="ed-fade-in absolute left-0 top-[calc(100%+6px)] z-40 w-44 rounded-[2px] border border-hairline bg-sheet py-1 shadow-[0_12px_32px_rgba(1,43,85,0.12)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.55)]">
+                  <div className="ed-fade-in absolute left-0 top-[calc(100%+6px)] z-40 w-44 rounded-[2px] border border-hairline bg-sheet py-1 shadow-[var(--shadow-pop)]">
                     <button
                       type="button"
                       onClick={() => void handleCopyText()}
@@ -920,8 +1102,8 @@ export function PlaylistWorkspace({
                 <button
                   type="button"
                   onClick={onOpenBuilder}
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs font-medium text-muted transition hover:border-ink hover:text-ink"
-                  title="선곡 조건 드로어 열기 (N)"
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs font-medium text-muted transition hover:border-ink hover:text-ink"
+                  title="선곡 조건 열기 (N)"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   <span>조건 편집</span>
@@ -946,7 +1128,8 @@ export function PlaylistWorkspace({
                 {exportResult.platform === "youtube"
                   ? "YouTube Music"
                   : "Spotify"}
-                에 {exportResult.addedCount} / {exportResult.totalCount}곡이 저장되었습니다
+                에 {exportResult.addedCount} / {exportResult.totalCount}곡이
+                저장되었습니다
               </div>
               <div className="flex items-center gap-2">
                 <a
@@ -974,9 +1157,9 @@ export function PlaylistWorkspace({
             </div>
 
             {exportResult.results.some((r) => r.status !== "added") && (
-              <div className="mt-2.5 space-y-1 border-t border-pos/20 pt-2 text-[11px] text-ink-soft">
+              <div className="mt-2.5 space-y-1 border-t border-pos/20 pt-2 text-xs text-ink-soft">
                 <div className="font-semibold text-warn">
-                  찾지 못한 트랙 (
+                  저장하지 못한 곡 (
                   {exportResult.totalCount - exportResult.addedCount}곡)
                 </div>
                 {exportResult.results
@@ -992,6 +1175,60 @@ export function PlaylistWorkspace({
         )}
       </section>
 
+      {playlist.tracks.length > 1 && (
+        <div className="border-b border-hairline pb-6">
+          {showArc ? (
+            <SetlistArcChart
+              tracks={playlist.tracks}
+              activeTrackId={effectiveActiveTrackId}
+              selectedTrackId={selectedTrackId}
+              onSelectTrack={(id) => focusTrack(id, { expand: true })}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    onClick={handleArrange}
+                    disabled={playlist.tracks.length < 3}
+                    title="곡은 그대로 두고 순서만 바꿉니다"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink disabled:opacity-40"
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    흐름 다듬기
+                  </button>
+                  {playlist.orderBeforeArrange && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreOrder}
+                      title="흐름을 다듬기 전 순서로 되돌립니다"
+                      className="inline-flex items-center gap-1.5 rounded-[2px] border border-hairline-strong px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                      다듬기 전으로
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowArc(false)}
+                    className="rounded-[2px] px-2 py-1.5 text-xs text-muted transition-colors hover:bg-accent-soft hover:text-ink"
+                  >
+                    접기
+                  </button>
+                </>
+              }
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowArc(true)}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted transition-colors hover:text-ink"
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              셋리 흐름 펼치기
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Filter Toolbar */}
       <section>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
@@ -999,6 +1236,7 @@ export function PlaylistWorkspace({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                aria-pressed={themeFilter === "ALL"}
                 onClick={() => setThemeFilter("ALL")}
                 className={`border-b-[1.5px] pb-1 text-xs transition ${
                   themeFilter === "ALL"
@@ -1012,6 +1250,7 @@ export function PlaylistWorkspace({
                 <button
                   key={type}
                   type="button"
+                  aria-pressed={themeFilter === type}
                   onClick={() => setThemeFilter(type)}
                   className={`border-b-[1.5px] pb-1 text-xs transition ${
                     themeFilter === type
@@ -1031,7 +1270,7 @@ export function PlaylistWorkspace({
                   type="button"
                   aria-pressed={showOnlyUnknown}
                   onClick={() => setOnlyUnknown((prev) => !prev)}
-                  className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium tabular-nums transition ${
+                  className={`rounded-[2px] border px-2 py-0.5 text-xs font-medium tabular-nums transition ${
                     showOnlyUnknown
                       ? "border-accent bg-accent text-accent-contrast"
                       : "border-hairline text-muted hover:border-ink hover:text-ink"
@@ -1056,7 +1295,7 @@ export function PlaylistWorkspace({
                 className="w-40 rounded-[2px] border border-hairline bg-paper py-1 pl-8 pr-6 text-xs text-ink placeholder:text-subtle focus:w-52 focus:border-ink focus:outline-none sm:transition-[width]"
               />
               {!searchQuery && (
-                <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-subtle">
+                <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-subtle">
                   /
                 </kbd>
               )}
@@ -1069,8 +1308,9 @@ export function PlaylistWorkspace({
             >
               <button
                 type="button"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
-                className={`rounded-[1px] px-2.5 py-0.5 text-[11px] font-medium transition ${
+                className={`rounded-[1px] px-2.5 py-0.5 text-xs font-medium transition ${
                   viewMode === "list"
                     ? "bg-accent font-semibold text-accent-contrast"
                     : "text-muted hover:text-ink"
@@ -1080,8 +1320,9 @@ export function PlaylistWorkspace({
               </button>
               <button
                 type="button"
+                aria-pressed={viewMode === "covers"}
                 onClick={() => setViewMode("covers")}
-                className={`rounded-[1px] px-2.5 py-0.5 text-[11px] font-medium transition ${
+                className={`rounded-[1px] px-2.5 py-0.5 text-xs font-medium transition ${
                   viewMode === "covers"
                     ? "bg-accent font-semibold text-accent-contrast"
                     : "text-muted hover:text-ink"
@@ -1100,44 +1341,13 @@ export function PlaylistWorkspace({
                   ? "재생 중인 곡은 유지하고 나머지 트랙 순서 섞기"
                   : "트랙 순서 랜덤 셔플"
               }
-              className="inline-flex items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-[11px] font-medium text-muted transition hover:border-ink hover:text-ink disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-hairline px-2 py-1 text-xs font-medium text-muted transition hover:border-ink hover:text-ink disabled:opacity-40"
             >
               <Shuffle className="h-3 w-3" />
               <span className="hidden sm:inline">셔플</span>
             </button>
           </div>
         </div>
-
-        {/* Setlist Arc Jump Row */}
-        {arcSections.length > 0 && viewMode === "list" && !isFiltered && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-hairline py-2.5 text-[11px]">
-            <span className="mr-1 font-medium text-subtle">흐름</span>
-            {arcSections.map((group, gIdx) => (
-              <span
-                key={`${group.section}-${group.firstTrackId}`}
-                className="inline-flex items-center gap-1.5"
-              >
-                {gIdx > 0 && (
-                  <span className="text-subtle/60" aria-hidden="true">
-                    →
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    document
-                      .getElementById(`track-row-${group.firstTrackId}`)
-                      ?.scrollIntoView({ behavior: "smooth", block: "center" })
-                  }
-                  className="text-muted transition hover:text-ink hover:underline hover:underline-offset-4"
-                >
-                  {group.section}{" "}
-                  <span className="tabular-nums text-subtle">{group.count}</span>
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
 
         {trackActionError && (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-[2px] border border-neg/25 bg-neg-soft px-4 py-2 text-xs text-neg">
@@ -1156,7 +1366,26 @@ export function PlaylistWorkspace({
           </div>
         )}
 
-        {visibleEntries.length === 0 ? (
+        {playlist.tracks.length === 0 ? (
+          <div className="border-b border-hairline py-16 text-center">
+            <p className="text-sm font-semibold text-ink">
+              셋리가 비어 있습니다
+            </p>
+            <p className="mt-1 text-[13px] text-muted">
+              방금 뺀 곡은 아래 알림에서 되돌릴 수 있습니다. 조건을 바꿔 새로
+              만들어도 됩니다.
+            </p>
+            {onOpenBuilder && (
+              <button
+                type="button"
+                onClick={onOpenBuilder}
+                className="mt-4 rounded-[2px] bg-accent px-4 py-2 text-[13px] font-semibold text-accent-contrast transition hover:opacity-85"
+              >
+                새 셋리 만들기
+              </button>
+            )}
+          </div>
+        ) : visibleEntries.length === 0 ? (
           <div className="border-b border-hairline py-14 text-center text-xs text-muted">
             조건에 맞는 트랙이 없습니다.{" "}
             <button
@@ -1200,7 +1429,16 @@ export function PlaylistWorkspace({
                   key={track.id}
                   track={track}
                   idx={idx}
-                  totalCount={playlist.tracks.length}
+                  tracks={playlist.tracks}
+                  isSelected={selectedTrackId === track.id}
+                  isExpanded={expandedTrackId === track.id}
+                  onToggleExpanded={() => {
+                    setSelectedTrackId(track.id);
+                    setExpandedTrackId((prev) =>
+                      prev === track.id ? null : track.id
+                    );
+                  }}
+                  onSelectConnected={(id) => focusTrack(id, { expand: true })}
                   isCurrent={isCurrent}
                   isPlaying={isPlaying}
                   playableOnWeb={playableOnWeb}
@@ -1250,7 +1488,10 @@ export function PlaylistWorkspace({
                       prev === track.id ? null : track.id
                     )
                   }
-                  onCloseMenu={() => setOpenActionMenuTrackId(null)}
+                  onCloseMenu={() => {
+                    returnFocusToMenuButton();
+                    setOpenActionMenuTrackId(null);
+                  }}
                   onToggleSpinoff={() =>
                     setOpenSpinoffTrackId((prev) =>
                       prev === track.id ? null : track.id
@@ -1258,7 +1499,7 @@ export function PlaylistWorkspace({
                   }
                   onCloseSpinoff={() => setOpenSpinoffTrackId(null)}
                   onGenerateSpinoff={onGenerateSpinoff}
-                  onMove={(delta) => moveTrack(idx, delta)}
+                  onMove={(delta) => reorderTracks(idx, idx + delta)}
                   onRemove={() => removeTrack(track.id)}
                 />
               );
@@ -1280,6 +1521,7 @@ export function PlaylistWorkspace({
                 }
               }
             }}
+            maxLength={300}
             placeholder="추가 요청 메모 (선택: 후반부는 좀 더 빠른 템포로 이어줘)"
             className="min-w-0 flex-1 rounded-[2px] border border-hairline bg-paper px-3 py-2 text-xs text-ink placeholder:text-subtle focus:border-ink focus:outline-none"
           />

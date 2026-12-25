@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@/lib/concurrency";
 import type {
   AniListUserMediaItem,
   AnimeSearchItem,
@@ -141,6 +142,22 @@ async function queryAniList<T>(
   return result.data;
 }
 
+const SEARCH_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SEARCH_CACHE_MAX = 800;
+const searchCache = new Map<
+  string,
+  { expiresAt: number; items: AnimeSearchItem[] }
+>();
+
+function rememberSearch(key: string, items: AnimeSearchItem[]) {
+  searchCache.delete(key);
+  searchCache.set(key, { expiresAt: Date.now() + SEARCH_CACHE_TTL_MS, items });
+  if (searchCache.size > SEARCH_CACHE_MAX) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest !== undefined) searchCache.delete(oldest);
+  }
+}
+
 export async function searchAnime(
   search: string,
   perPage = 8
@@ -148,12 +165,18 @@ export async function searchAnime(
   const trimmed = search.trim();
   if (!trimmed) return [];
 
+  const cacheKey = `${perPage}:${trimmed.toLowerCase()}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.items;
+
   const data = await queryAniList<{
     Page?: { media?: AniListMediaNode[] };
   }>(SEARCH_ANIME_QUERY, { search: trimmed, perPage });
 
-  const media = data?.Page?.media ?? [];
-  return media.map((item) => ({
+  // 실패는 기억하지 않는다. 다음 요청에서 다시 시도해야 한다.
+  if (!data) return [];
+
+  const items = (data.Page?.media ?? []).map((item) => ({
     id: item.id,
     titleRomaji: item.title?.romaji ?? item.title?.english ?? "Unknown",
     titleNative: item.title?.native ?? "",
@@ -162,6 +185,8 @@ export async function searchAnime(
     genres: item.genres ?? [],
     coverImage: item.coverImage?.large ?? item.coverImage?.medium ?? null,
   }));
+  rememberSearch(cacheKey, items);
+  return items;
 }
 
 interface AniListUserListResponse {
@@ -180,7 +205,9 @@ interface AniListUserListResponse {
 
 export async function fetchAniListUserList(
   userName: string,
-  statuses?: Array<"CURRENT" | "COMPLETED" | "REPEATING" | "PAUSED" | "PLANNING">
+  statuses?: Array<
+    "CURRENT" | "COMPLETED" | "REPEATING" | "PAUSED" | "PLANNING"
+  >
 ): Promise<{
   items: AniListUserMediaItem[];
   notFound?: boolean;
@@ -241,8 +268,7 @@ export async function fetchAniListUserList(
         mediaId: media.id,
         status: entry.status ?? "COMPLETED",
         score: Number.isFinite(score) ? score : 0,
-        titleRomaji:
-          media.title?.romaji ?? media.title?.english ?? "Unknown",
+        titleRomaji: media.title?.romaji ?? media.title?.english ?? "Unknown",
         titleNative: media.title?.native ?? "",
         titleEnglish: media.title?.english ?? null,
         seasonYear: media.seasonYear ?? null,
@@ -267,6 +293,18 @@ export async function fetchAniListUserList(
   return { items };
 }
 
+/**
+ * "모노가타리 시리즈 세컨드 시즌 (코이모노가타리)"처럼 에피소드 이름이 붙은
+ * 제목은 AniList에 그대로 없다. 괄호와 부제를 떼어 낸 이름도 찾아본다.
+ */
+export function simplifyWorkTitle(title: string): string {
+  return title
+    .replace(/[（(「『][^）)」』]*[）)」』]/g, " ")
+    .replace(/\s[-–—]\s.*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function findCoverForAnime(candidates: string[]): Promise<{
   coverImage: string | null;
   year: number | null;
@@ -288,40 +326,49 @@ async function findCoverForAnime(candidates: string[]): Promise<{
 export async function enrichTracksWithAniList(
   tracks: PlaylistTrack[]
 ): Promise<PlaylistTrack[]> {
-  const cache = new Map<
-    string,
-    Promise<{ coverImage: string | null; year: number | null }>
-  >();
+  const keyOf = (track: PlaylistTrack) =>
+    (
+      track.animeTitleRomaji ||
+      track.animeTitleJapanese ||
+      track.animeTitle
+    ).toLowerCase();
 
-  return Promise.all(
-    tracks.map(async (track) => {
-      if (track.scene && track.scene !== "anime") {
-        return track;
-      }
+  const works = new Map<string, PlaylistTrack>();
+  for (const track of tracks) {
+    if (track.scene && track.scene !== "anime") continue;
+    if (!works.has(keyOf(track))) works.set(keyOf(track), track);
+  }
 
-      const key = (
-        track.animeTitleRomaji ||
-        track.animeTitleJapanese ||
-        track.animeTitle
-      ).toLowerCase();
-
-      if (!cache.has(key)) {
-        cache.set(
+  // AniList는 분당 요청 수가 적다. 한꺼번에 보내면 뒤쪽 곡의 커버가 통째로 빠진다.
+  const found = new Map(
+    await mapWithConcurrency(
+      Array.from(works.entries()),
+      4,
+      async ([key, track]) =>
+        [
           key,
-          findCoverForAnime([
-            track.animeTitleRomaji,
-            track.animeTitleJapanese,
-            track.animeTitle,
-          ])
-        );
-      }
-
-      const meta = await cache.get(key)!;
-      return {
-        ...track,
-        coverImage: track.coverImage ?? meta.coverImage,
-        year: track.year ?? meta.year,
-      };
-    })
+          await findCoverForAnime(
+            Array.from(
+              new Set([
+                track.animeTitleRomaji,
+                track.animeTitleJapanese,
+                simplifyWorkTitle(track.animeTitleRomaji),
+                simplifyWorkTitle(track.animeTitleJapanese),
+                track.animeTitle,
+              ])
+            )
+          ),
+        ] as const
+    )
   );
+
+  return tracks.map((track) => {
+    if (track.scene && track.scene !== "anime") return track;
+    const meta = found.get(keyOf(track));
+    return {
+      ...track,
+      coverImage: track.coverImage ?? meta?.coverImage ?? null,
+      year: track.year ?? meta?.year ?? null,
+    };
+  });
 }

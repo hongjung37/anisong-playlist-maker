@@ -130,7 +130,13 @@ export interface PlaylistTrack {
   bpmVibe: string;
   reason: string;
   setlistSection?: string;
+  /** 작곡가·편곡가. AI가 확신할 때만 채운다. */
+  composer?: string;
+  /** 0(잔잔함)~100(폭발). AI가 매긴 값이 없으면 BPM과 사운드 묘사로 추정한다. */
+  energy?: number;
   inUserLibrary?: boolean;
+  /** 이 곡명으로 맞는 영상을 찾지 못했다. AI가 제목을 틀렸을 수 있다. */
+  needsCheck?: boolean;
   coverImage: string | null;
   youtubeVideoId: string | null;
   youtubeCandidateIds?: string[];
@@ -148,6 +154,14 @@ export interface GeneratedPlaylist {
   scenes?: SceneDomain[];
   sourceRequest?: Omit<PlaylistGenerateRequest, "tasteProfile">;
   tracks: PlaylistTrack[];
+  /** 흐름 다듬기를 누르기 직전의 순서. 되돌리고 나면 비운다. */
+  orderBeforeArrange?: TrackPosition[];
+}
+
+/** 순서를 되돌릴 때 쓰는 곡 하나의 자리. */
+export interface TrackPosition {
+  id: string;
+  section?: string;
 }
 
 export interface ExportTrackResult {
@@ -220,11 +234,19 @@ export type GenerationStage =
   | "done"
   | "error";
 
+/** 생성이 끝나기 전에 먼저 보여 주는 곡. 영상과 커버는 아직 없다. */
+export type PreviewTrack = Pick<
+  PlaylistTrack,
+  "title" | "artist" | "animeTitle" | "themeLabel" | "setlistSection"
+>;
+
 export interface GenerationProgressState {
   stage: GenerationStage;
   message: string;
   detail?: string;
   percent: number;
+  /** 지금까지 고른 곡 전체. */
+  previewTracks?: PreviewTrack[];
 }
 
 export interface StoredUserData {
@@ -236,7 +258,18 @@ export interface StoredUserData {
   customPresets?: CustomPreset[];
   manualKnownTracks?: KnownTrackItem[];
   anilistUsername?: string | null;
+  /** 이 계정이 만든 공유 링크. 셋리를 고친 뒤에도 예전 링크를 지울 수 있게 한다. */
+  shares?: ShareSummary[];
+  /** 보관함에서 지웠지만 아직 열려 있는 셋리. 다시 담지 않으려고 적어 둔다. */
+  removedPlaylistHash?: string | null;
   hasOtherAccountData?: boolean;
+}
+
+export interface ShareSummary {
+  id: string;
+  title: string;
+  trackCount: number;
+  createdAt: string;
 }
 
 export interface YouTubeQuotaStatus {
@@ -254,6 +287,7 @@ export interface YouTubeQuotaStatus {
 }
 
 export interface AuthStatus {
+  deploymentMode?: "local" | "public";
   geminiConfigured: boolean;
   youtubeConfigured: boolean;
   youtubeApiKeyConfigured: boolean;
@@ -264,4 +298,12 @@ export interface AuthStatus {
   spotifyDisplayName?: string;
   appUrl: string;
   youtubeQuota?: YouTubeQuotaStatus;
+}
+
+export interface ShareLinkResponse {
+  id: string;
+  url: string;
+  createdAt: string;
+  /** localhost 주소라 다른 사람이 열 수 없으면 false */
+  reachable: boolean;
 }

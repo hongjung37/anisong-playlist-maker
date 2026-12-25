@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
+import {
+  canIssueSessions,
+  shouldUseSecureCookies,
+} from "@/lib/server/deployment";
+import { fetchExternal, readOAuthError } from "@/lib/server/http";
 
 export interface OAuthSession {
   accessToken: string;
@@ -13,6 +18,7 @@ export interface OAuthSession {
 export const YOUTUBE_COOKIE_NAME = "anitune_yt_session";
 export const SPOTIFY_COOKIE_NAME = "anitune_sp_session";
 export const OAUTH_STATE_COOKIE_NAME = "anitune_oauth_state";
+const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 14;
 
 function getSecret(): Buffer {
   const raw =
@@ -34,6 +40,8 @@ export function encryptPayload(payload: object): string {
 }
 
 export function decryptPayload<T>(token: string): T | null {
+  // 약한 비밀값으로는 누구나 세션 쿠키를 만들어 남의 보관함을 열 수 있다.
+  if (!canIssueSessions()) return null;
   try {
     const key = getSecret();
     const buf = Buffer.from(token, "base64url");
@@ -66,7 +74,12 @@ export async function readSessionCookie(
   const store = await cookies();
   const value = store.get(name)?.value;
   if (!value) return null;
-  return decryptPayload<OAuthSession>(value);
+  const session = decryptPayload<OAuthSession>(value);
+  // 브라우저는 14일 뒤 쿠키를 지우지만, 따로 복사해 둔 쿠키는 남는다.
+  // 쓸 때마다 토큰과 함께 새로 발급하므로 그보다 오래된 것은 받지 않는다.
+  const isExpired =
+    session && Date.now() > session.expiresAt + SESSION_MAX_AGE_SEC * 1000;
+  return isExpired ? null : session;
 }
 
 export async function writeSessionCookie(
@@ -77,9 +90,9 @@ export async function writeSessionCookie(
   store.set(name, encryptPayload(session), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
     path: "/",
-    maxAge: 60 * 60 * 24 * 14, // 14 days
+    maxAge: SESSION_MAX_AGE_SEC,
   });
 }
 
@@ -100,7 +113,7 @@ export async function createOAuthState(
     {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: shouldUseSecureCookies(),
       path: "/",
       maxAge: 60 * 10, // 10 minutes
     }
@@ -141,7 +154,7 @@ export async function getValidYouTubeSession(): Promise<OAuthSession | null> {
     return null;
   }
 
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+  const res = await fetchExternal("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -152,8 +165,12 @@ export async function getValidYouTubeSession(): Promise<OAuthSession | null> {
     }),
   });
 
-  if (!res.ok) {
-    await clearSessionCookie(YOUTUBE_COOKIE_NAME);
+  if (!res?.ok) {
+    console.warn("[auth] YouTube 로그인 갱신 실패:", await readOAuthError(res));
+    // 상대 서버의 일시 장애로 로그아웃시키지 않는다. 토큰이 거절됐을 때만 지운다.
+    if (res && (res.status === 400 || res.status === 401)) {
+      await clearSessionCookie(YOUTUBE_COOKIE_NAME);
+    }
     return null;
   }
 
@@ -190,7 +207,7 @@ export async function getValidSpotifySession(): Promise<OAuthSession | null> {
     `${process.env.SPOTIFY_CLIENT_ID}:${process.env.SPOTIFY_CLIENT_SECRET}`
   ).toString("base64");
 
-  const res = await fetch("https://accounts.spotify.com/api/token", {
+  const res = await fetchExternal("https://accounts.spotify.com/api/token", {
     method: "POST",
     headers: {
       Authorization: `Basic ${basic}`,
@@ -202,8 +219,11 @@ export async function getValidSpotifySession(): Promise<OAuthSession | null> {
     }),
   });
 
-  if (!res.ok) {
-    await clearSessionCookie(SPOTIFY_COOKIE_NAME);
+  if (!res?.ok) {
+    // 상대 서버의 일시 장애로 로그아웃시키지 않는다. 토큰이 거절됐을 때만 지운다.
+    if (res && (res.status === 400 || res.status === 401)) {
+      await clearSessionCookie(SPOTIFY_COOKIE_NAME);
+    }
     return null;
   }
 

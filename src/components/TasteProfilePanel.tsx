@@ -58,6 +58,9 @@ const FAMILIARITY_STEPS: Array<{
   },
 ];
 
+/** 서버가 한 번에 읽어 주는 재생목록 수 */
+const MAX_SOURCES = 10;
+
 interface TasteProfilePanelProps {
   authStatus: AuthStatus | null;
   tasteProfile: TasteProfile | null;
@@ -81,7 +84,8 @@ export function TasteProfilePanel({
 }: TasteProfilePanelProps) {
   const [playlists, setPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>(
-    () => tasteProfile?.selectedSources.map((s) => s.id) ?? []
+    () =>
+      tasteProfile?.selectedSources.slice(0, MAX_SOURCES).map((s) => s.id) ?? []
   );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -116,7 +120,9 @@ export function TasteProfilePanel({
       setPlaylists(list);
       setPickerOpen(true);
 
-      const savedIds = tasteProfile?.selectedSources.map((s) => s.id) ?? [];
+      const savedIds =
+        tasteProfile?.selectedSources.slice(0, MAX_SOURCES).map((s) => s.id) ??
+        [];
       if (selectedIds.length === 0) {
         if (savedIds.length > 0) {
           setSelectedIds(savedIds);
@@ -136,7 +142,11 @@ export function TasteProfilePanel({
 
   const togglePlaylistId = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : prev.length < MAX_SOURCES
+          ? [...prev, id]
+          : prev
     );
   };
 
@@ -156,10 +166,9 @@ export function TasteProfilePanel({
       const sourcesPayload =
         chosen.length > 0
           ? chosen.map((p) => ({ id: p.id, title: p.title }))
-          : tasteProfile?.selectedSources.map((s) => ({
-              id: s.id,
-              title: s.title,
-            })) ?? [];
+          : tasteProfile?.selectedSources
+              .slice(0, MAX_SOURCES)
+              .map((s) => ({ id: s.id, title: s.title })) ?? [];
 
       if (sourcesPayload.length === 0) {
         throw new Error("먼저 YouTube 플리 목록을 불러와 선택해 주세요.");
@@ -234,7 +243,7 @@ export function TasteProfilePanel({
   return (
     <div className="pt-1 pb-2">
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
           <AudioLines className="h-3.5 w-3.5 text-ink" />
           YouTube 취향 분석
         </div>
@@ -245,7 +254,7 @@ export function TasteProfilePanel({
               className="inline-flex cursor-pointer items-center gap-1.5 select-none"
               title="끄면 내 취향 DNA와 라이브러리 곡 목록을 프롬프트에 넣지 않고 새로운 결로 선곡합니다"
             >
-              <span className="text-[11px] font-medium text-ink">
+              <span className="text-xs font-medium text-ink">
                 프롬프트 반영
               </span>
               <input
@@ -274,7 +283,7 @@ export function TasteProfilePanel({
             <button
               type="button"
               onClick={handleResetProfile}
-              className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-neg"
+              className="inline-flex items-center gap-1 text-xs text-muted hover:text-neg"
               title="서버에 저장된 취향 DNA 초기화"
             >
               <Trash2 className="h-3 w-3" /> 초기화
@@ -285,7 +294,7 @@ export function TasteProfilePanel({
 
       {!authStatus?.youtubeConnected ? (
         <div className="rounded-[2px] border border-hairline bg-sheet-muted p-3">
-          <p className="text-[11px] leading-relaxed text-muted">
+          <p className="text-xs leading-relaxed text-muted">
             YouTube 계정을 연결하면 내 기존 플레이리스트와 좋아요한 음악을 분석해 아는 곡·새 곡 비중을 맞춰 셋리를 짤 수 있습니다.
           </p>
           {authStatus?.youtubeConfigured && (
@@ -320,13 +329,13 @@ export function TasteProfilePanel({
           )}
 
           {statusMessage && (
-            <div className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-200">
+            <div className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-800 dark:text-emerald-200">
               {statusMessage}
             </div>
           )}
 
           {error && (
-            <div className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-800 dark:text-red-200">
+            <div className="rounded border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-800 dark:text-red-200">
               {error}
             </div>
           )}
@@ -335,7 +344,7 @@ export function TasteProfilePanel({
           {tasteProfile && (
             <div className="space-y-2.5 rounded-md border border-hairline bg-sheet-muted p-3">
               {!useTasteDna && (
-                <div className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                <div className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
                   <span>
                     취향 DNA 반영 꺼짐 — 시드·무드 조건만으로 새로운 곡을 찾습니다.
                   </span>
@@ -356,10 +365,10 @@ export function TasteProfilePanel({
                 }
               >
                 <div className="mb-1.5 flex items-baseline justify-between">
-                  <span className="text-[11px] font-semibold text-ink">
+                  <span className="text-xs font-semibold text-ink">
                     아는 곡 포함 비중
                   </span>
-                  <span className="text-[11px] font-semibold tabular-nums text-cobalt-ink">
+                  <span className="text-xs font-semibold tabular-nums text-cobalt-ink">
                     {activeFamiliarity?.title} ({activeFamiliarity?.ratio})
                   </span>
                 </div>
@@ -370,6 +379,7 @@ export function TasteProfilePanel({
                       <button
                         key={step.level}
                         type="button"
+                        aria-pressed={active}
                         disabled={!useTasteDna}
                         onClick={() => onChangeFamiliarity(step.level)}
                         className={`flex flex-col items-center rounded-[2px] border py-1.5 text-center transition ${
@@ -378,10 +388,10 @@ export function TasteProfilePanel({
                             : "border-hairline bg-paper text-muted hover:border-ink hover:text-ink"
                         }`}
                       >
-                        <span className="text-[11px] font-bold tabular-nums">
+                        <span className="text-xs font-bold tabular-nums">
                           {step.ratio}
                         </span>
-                        <span className="text-[10px] leading-tight">
+                        <span className="text-[11px] leading-tight">
                           {step.title}
                         </span>
                       </button>
@@ -389,7 +399,7 @@ export function TasteProfilePanel({
                   })}
                 </div>
                 {activeFamiliarity && (
-                  <p className="mt-1.5 text-[11px] text-muted">
+                  <p className="mt-1.5 text-xs text-muted">
                     {activeFamiliarity.desc}
                   </p>
                 )}
@@ -400,7 +410,7 @@ export function TasteProfilePanel({
                 <button
                   type="button"
                   onClick={() => setDetailsOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between text-left text-[11px] font-medium text-ink-soft hover:text-ink"
+                  className="flex w-full items-center justify-between text-left text-xs font-medium text-ink-soft hover:text-ink"
                 >
                   <span>
                     취향 DNA 상세 · 플리 소스 관리 ({tasteProfile.knownTracks.length}곡)
@@ -419,7 +429,7 @@ export function TasteProfilePanel({
                         type="button"
                         onClick={handleLoadLibrary}
                         disabled={loadingList || analyzing}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-hairline-strong bg-sheet px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-sheet-muted disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-hairline-strong bg-sheet px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-sheet-muted disabled:opacity-50"
                       >
                         {loadingList ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -433,7 +443,7 @@ export function TasteProfilePanel({
                         type="button"
                         onClick={() => handleAnalyze(true)}
                         disabled={analyzing || loadingList}
-                        className="inline-flex items-center gap-1 rounded-md border border-hairline bg-sheet px-2.5 py-1 text-[11px] font-medium text-ink-soft transition hover:text-ink disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-hairline bg-sheet px-2.5 py-1 text-xs font-medium text-ink-soft transition hover:text-ink disabled:opacity-50"
                       >
                         {analyzing ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -449,10 +459,10 @@ export function TasteProfilePanel({
                         useTasteDna ? "" : "opacity-50 transition-opacity"
                       }
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
                         <span>{tasteProfile.dna.eraPreference}</span>
                         <span
-                          className={`rounded border border-hairline bg-sheet px-1.5 py-0.5 text-[10px] ${
+                          className={`rounded border border-hairline bg-sheet px-1.5 py-0.5 text-[11px] ${
                             useTasteDna
                               ? "text-emerald-700 dark:text-emerald-300"
                               : "text-muted"
@@ -470,7 +480,7 @@ export function TasteProfilePanel({
                           {tasteProfile.dna.sonicTraits.map((trait) => (
                             <span
                               key={trait}
-                              className="rounded border border-hairline bg-sheet px-2 py-0.5 text-[10px] font-medium text-ink-soft"
+                              className="rounded border border-hairline bg-sheet px-2 py-0.5 text-[11px] font-medium text-ink-soft"
                             >
                               {trait}
                             </span>
@@ -480,7 +490,7 @@ export function TasteProfilePanel({
 
                       {tasteProfile.dna.recommendedSeeds.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-1">
-                          <span className="text-[10px] font-semibold text-muted">
+                          <span className="text-[11px] font-semibold text-muted">
                             추천 시드:
                           </span>
                           {tasteProfile.dna.recommendedSeeds.map((seed) => (
@@ -488,7 +498,7 @@ export function TasteProfilePanel({
                               key={seed}
                               type="button"
                               onClick={() => onAddSeed(seed)}
-                              className="inline-flex items-center gap-0.5 rounded bg-cobalt-soft px-1.5 py-0.5 text-[10px] font-medium text-cobalt-ink hover:brightness-95"
+                              className="inline-flex items-center gap-0.5 rounded bg-cobalt-soft px-1.5 py-0.5 text-[11px] font-medium text-cobalt-ink hover:brightness-95"
                               title="시드에 추가"
                             >
                               <Plus className="h-2.5 w-2.5" />
@@ -507,8 +517,8 @@ export function TasteProfilePanel({
           {/* Playlist Picker */}
           {pickerOpen && playlists.length > 0 && (
             <div className="rounded-md border border-hairline-strong bg-sheet-muted p-3">
-              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-ink">
-                <span>분석에 반영할 플리 선택 (최대 500곡)</span>
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-ink">
+                <span>분석에 반영할 플리 선택 (최대 {MAX_SOURCES}개, 500곡)</span>
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
@@ -526,7 +536,7 @@ export function TasteProfilePanel({
                       className={`flex cursor-pointer items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs transition ${
                         checked
                           ? "border-cobalt bg-cobalt-soft text-ink"
-                          : "border-hairline bg-sheet text-ink-soft hover:border-hairline-strong"
+                          : "border-hairline bg-sheet text-ink-soft hover:border-hairline-strong has-disabled:cursor-not-allowed has-disabled:opacity-45"
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
@@ -542,12 +552,13 @@ export function TasteProfilePanel({
                         <input
                           type="checkbox"
                           checked={checked}
+                          disabled={!checked && selectedIds.length >= MAX_SOURCES}
                           onChange={() => togglePlaylistId(pl.id)}
                           className="sr-only"
                         />
                         <span className="truncate font-medium">{pl.title}</span>
                       </span>
-                      <span className="shrink-0 text-[10px] tabular-nums text-muted">
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted">
                         {pl.kind === "likes" ? "최근 좋아요" : `${pl.itemCount}곡`}
                       </span>
                     </label>

@@ -1,4 +1,13 @@
 import crypto from "node:crypto";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { isGenericOriginLabel } from "@/lib/platform-links";
+import { isPublicDeployment } from "@/lib/server/deployment";
+import { PublicError } from "@/lib/server/errors";
+import { fetchExternal } from "@/lib/server/http";
+import type {
+  YouTubeSearchGuard,
+  YouTubeUnitGuard,
+} from "@/lib/server/youtube-search-guard";
 import {
   lookupCachedYouTubeMatch,
   saveCachedYouTubeBatch,
@@ -7,6 +16,8 @@ import {
   markYouTubeQuotaExhausted,
   recordYouTubeCacheHit,
   recordYouTubeQuotaUsage,
+  YOUTUBE_SEARCH_UNITS,
+  YOUTUBE_WRITE_UNITS,
 } from "@/lib/youtube-quota";
 import type {
   ExportTrackResult,
@@ -16,6 +27,8 @@ import type {
   ThemeType,
   YouTubePlaylistSummary,
 } from "@/types/playlist";
+
+export { mapWithConcurrency } from "@/lib/concurrency";
 
 interface YouTubeSearchItem {
   id?: { videoId?: string };
@@ -47,49 +60,6 @@ export function parseIsoDurationSec(iso?: string): number {
   return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
 }
 
-export async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  mapper: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-
-  async function worker() {
-    while (true) {
-      const current = nextIndex;
-      nextIndex += 1;
-      if (current >= items.length) break;
-      results[current] = await mapper(items[current], current);
-    }
-  }
-
-  await Promise.all(Array.from({ length: limit }, () => worker()));
-  return results;
-}
-
-const GENERIC_ORIGIN_LABELS = new Set([
-  "보컬로이드",
-  "vocaloid",
-  "우타이테",
-  "utaite",
-  "동인",
-  "동인곡",
-  "doujin",
-  "리듬게임",
-  "rhythm",
-  "rhythmgame",
-  "original",
-  "오리지널",
-]);
-
-function isGenericOriginLabel(str: string): boolean {
-  const norm = str.trim().toLowerCase().replace(/\s+/g, "");
-  return !norm || GENERIC_ORIGIN_LABELS.has(norm);
-}
-
 export function getYouTubeThumbnailUrl(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
@@ -109,11 +79,16 @@ function buildSearchUrls(track: PlaylistTrack) {
   };
 }
 
+function decodeCodePoint(code: number): string {
+  // fromCharCode는 이모지처럼 U+FFFF를 넘는 문자를 깨뜨린다.
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+}
+
 export function decodeHtmlEntities(str: string): string {
   return str
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#(\d+);/g, (_, dec) => decodeCodePoint(Number(dec)))
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
-      String.fromCharCode(parseInt(hex, 16))
+      decodeCodePoint(parseInt(hex, 16))
     )
     .replace(/&apos;/g, "'")
     .replace(/&quot;/g, '"')
@@ -195,6 +170,8 @@ export function isLowQualityMatch(
 
   return (
     /\bmr\b/i.test(title) ||
+    // "Bass TAB", "guitar tabs" 같은 연주 악보 영상
+    /\btabs?\b|タブ譜|ベース譜|ギター譜|楽譜/i.test(title) ||
     /\b(piano|guitar|bass|drum|violin|sax|flute|acoustic)\s*covers?\b/i.test(title)
   );
 }
@@ -274,12 +251,83 @@ export function cleanSearchText(str: string): string {
     .trim();
 }
 
+/**
+ * 유튜브 검색은 -, |, "와 intitle: 같은 말을 명령으로 읽는다. 곡명에 들어 있으면
+ * 엉뚱한 결과가 나오고, 방문자가 일부러 넣으면 원하는 영상을 고르게 할 수 있다.
+ */
+export function toPlainSearchQuery(query: string): string {
+  return query
+    .replace(/["|]/g, " ")
+    .replace(/\b(allintitle|intitle|inurl|site|before|after|channel):/gi, "$1 ")
+    .replace(/(^|\s)[-+]+(?=\S)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export class YouTubeApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
+}
+
+/** 응답 본문에서 YouTube가 알려 준 오류 코드(quotaExceeded 등)를 꺼낸다. */
+function parseYouTubeErrorReason(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { errors?: Array<{ reason?: string }>; status?: string };
+    };
+    return parsed.error?.errors?.[0]?.reason ?? parsed.error?.status ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 저장 요청이 거절된 이유를 사용자가 할 일로 옮긴다.
+ * fatal이면 남은 곡도 같은 이유로 실패하므로 더 시도하지 않는다.
+ */
+export function explainYouTubeWriteError(
+  status: number | undefined,
+  body: string
+): { reason: string; message: string; fatal: boolean; quota: boolean } {
+  const reason = parseYouTubeErrorReason(body);
+  const fatal = (message: string, quota = false) => ({
+    reason,
+    message,
+    fatal: true,
+    quota,
+  });
+
+  if (/^(quotaExceeded|dailyLimitExceeded)$/i.test(reason)) {
+    return fatal("YouTube 하루 할당량이 끝났습니다.", true);
+  }
+  if (/^(youtubeSignupRequired|channelNotFound)$/i.test(reason)) {
+    return fatal(
+      "이 Google 계정에는 YouTube 채널이 없습니다. YouTube에서 채널을 만든 뒤 다시 시도해 주세요."
+    );
+  }
+  if (/^accessNotConfigured$/i.test(reason)) {
+    return fatal(
+      "Google 콘솔에서 YouTube Data API v3를 사용하도록 설정해 주세요."
+    );
+  }
+  if (/^insufficientPermissions$/i.test(reason)) {
+    return fatal(
+      "재생목록을 만들 권한이 없습니다. 계정을 다시 연결하면서 YouTube 권한을 허용해 주세요."
+    );
+  }
+  if (status === 401) {
+    return fatal("YouTube 로그인이 만료되었습니다. 계정을 다시 연결해 주세요.");
+  }
+  const message =
+    status === undefined
+      ? "YouTube가 응답하지 않았습니다."
+      : status === 404 && /^videoNotFound$/i.test(reason)
+        ? "영상이 삭제되었거나 비공개입니다."
+        : `YouTube가 요청을 거절했습니다 (${status}${reason ? ` ${reason}` : ""}).`;
+  return { reason, message, fatal: false, quota: false };
 }
 
 function buildAuthHeadersAndParams(
@@ -311,7 +359,7 @@ async function queryYouTubeSearch(
     part: "snippet",
     type: "video",
     maxResults: String(options.maxResults ?? 15),
-    q: query,
+    q: toPlainSearchQuery(query),
   });
 
   if (options.musicOnly) {
@@ -324,12 +372,25 @@ async function queryYouTubeSearch(
   const headers = buildAuthHeadersAndParams(params, auth);
   if (!headers) return [];
 
-  await recordYouTubeQuotaUsage({ units: 100, category: "search" });
+  await recordYouTubeQuotaUsage({
+    units: YOUTUBE_SEARCH_UNITS,
+    category: "search",
+  });
 
-  const res = await fetch(
+  const res = await fetchExternal(
     `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
-    { headers, cache: "no-store" }
+      { headers }
   );
+
+  if (!res) {
+    if (options.throwOnError) {
+      throw new YouTubeApiError(
+        503,
+        "YouTube에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+      );
+    }
+    return [];
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
@@ -343,6 +404,12 @@ async function queryYouTubeSearch(
         res.status === 401
           ? "YouTube 로그인 세션이 만료되었습니다. 다시 연결해 주세요."
           : "YouTube API 일일 할당량이 초과되었거나 권한이 없습니다."
+      );
+    }
+    if (options.throwOnError) {
+      throw new YouTubeApiError(
+        res.status,
+        `YouTube 검색이 실패했습니다 (${res.status}). 잠시 뒤 다시 시도해 주세요.`
       );
     }
     return [];
@@ -368,11 +435,11 @@ export async function fetchVideoEmbedStatuses(
 
   try {
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const res = await fetch(
+    const res = await fetchExternal(
       `https://www.googleapis.com/youtube/v3/videos?${params.toString()}`,
-      { headers, cache: "no-store" }
+      { headers }
     );
-    if (!res.ok) return statusMap;
+    if (!res?.ok) return statusMap;
 
     const data = (await res.json()) as { items?: YouTubeVideoDetailItem[] };
     for (const item of data.items ?? []) {
@@ -393,6 +460,28 @@ export async function fetchVideoEmbedStatuses(
   }
 
   return statusMap;
+}
+
+/** 영상 제목이나 채널에 곡명 또는 아티스트가 하나라도 나오는지 */
+export function mentionsTrack(
+  videoText: string,
+  track: Pick<
+    PlaylistTrack,
+    "title" | "titleRomaji" | "artist" | "artistRomaji"
+  >
+): boolean {
+  const haystack = normalizeMatchText(videoText);
+  return [track.title, track.titleRomaji, track.artist, track.artistRomaji]
+    .map((name) => normalizeMatchText(name ?? ""))
+    .some((name) => name.length > 0 && haystack.includes(name));
+}
+
+/** 캐시에 저장된 영상이 이 곡과 무관해 보이는지. 새로 검색할 때와 같은 기준이다. */
+export function isCachedMatchDoubtful(
+  cached: { title: string; channelTitle?: string },
+  track: Parameters<typeof mentionsTrack>[1]
+): boolean {
+  return !mentionsTrack(`${cached.title} ${cached.channelTitle ?? ""}`, track);
 }
 
 export type YouTubeSearchableTrack = Pick<
@@ -432,11 +521,15 @@ export async function searchYouTubeTrack(
     maxCandidates?: number;
     stopAtGoodCount?: number;
     throwOnError?: boolean;
+    beforeSearch?: YouTubeSearchGuard;
   }
 ): Promise<{
   videoId: string;
   title: string;
+  channelTitle: string;
   candidateVideoIds: string[];
+  /** 곡명과 아티스트만으로 검색해 찾았는지 */
+  foundByName: boolean;
 } | null> {
   const excluded = new Set(options?.excludeVideoIds ?? []);
   const embeddableOnly = Boolean(options?.embeddableOnly);
@@ -524,13 +617,22 @@ export async function searchYouTubeTrack(
     .map(normalizeMatchText)
     .filter((a) => a.length >= 2);
 
+  let searchError: unknown = null;
   for (const step of searchSteps) {
-    const items = await queryYouTubeSearch(step.query, auth, {
-      musicOnly: step.musicOnly,
-      embeddableOnly: step.useEmbedFilter,
-      maxResults: 15,
-      throwOnError: options?.throwOnError,
-    });
+    let items: YouTubeSearchItem[];
+    try {
+      await options?.beforeSearch?.();
+      items = await queryYouTubeSearch(step.query, auth, {
+        musicOnly: step.musicOnly,
+        embeddableOnly: step.useEmbedFilter,
+        maxResults: 15,
+        throwOnError: options?.throwOnError,
+      });
+    } catch (err) {
+      // 앞 단계에서 찾은 후보가 있으면 그것으로 고르고, 없을 때만 실패로 알린다.
+      searchError = err;
+      break;
+    }
 
     const newIds: string[] = [];
     items.forEach((item, rankIndex) => {
@@ -576,6 +678,8 @@ export async function searchYouTubeTrack(
 
     // Stop early only when we have enough clean, studio-original, embeddable candidates.
     const goodCount = Array.from(collected.values()).filter((c) => {
+      // 아래에서 버릴 영상까지 세면 정답이 나올 다음 검색을 하지 않고 끝난다.
+      if (!mentionsTrack(`${c.title} ${c.channelTitle}`, track)) return false;
       if (c.lowQuality || c.livePerformance || c.coverMatch || c.rhythmGameplay) {
         return false;
       }
@@ -596,12 +700,16 @@ export async function searchYouTubeTrack(
   }
 
   const allCandidates = Array.from(collected.values()).filter((c) => {
+    // 곡명도 아티스트도 나오지 않는 영상은 다른 곡이다. 틀린 곡을 트는 것보다
+    // 못 찾았다고 알리는 편이 낫다.
+    if (!mentionsTrack(`${c.title} ${c.channelTitle}`, track)) return false;
     if (!embeddableOnly) return true;
     const st = verifiedStatus.get(c.videoId);
     return st ? st.embeddable : true;
   });
 
   if (allCandidates.length === 0) {
+    if (searchError) throw searchError;
     return null;
   }
 
@@ -671,8 +779,42 @@ export async function searchYouTubeTrack(
   return {
     videoId: best.videoId,
     title: best.title,
+    channelTitle: best.channelTitle,
     candidateVideoIds: topCandidates.map((c) => c.videoId),
+    // 첫 검색만 음악 분류를 쓰고, 검색어도 곡명과 아티스트뿐이다.
+    foundByName: best.musicOnly,
   };
+}
+
+/**
+ * 새로 검색해 찾은 영상을 공용 캐시에 저장한다. 공개 서버에서는 방문자가 곡 정보를
+ * 바꿔 보내 엉뚱한 영상을 다른 곡 이름으로 심을 수 있다. 그래서 영상에 곡명이 나올
+ * 때만, 첫 검색어로 쓴 곡명과 가수로, 이미 있는 영상은 바꾸지 않고 저장한다.
+ * 작품명은 방문자가 아무 말이나 넣을 수 있어, 그것으로 찾은 영상은 가수까지 확인한다.
+ */
+export async function saveSearchedMatches(
+  items: Array<
+    Parameters<typeof saveCachedYouTubeBatch>[0][number] & {
+      match: { foundByName?: boolean };
+    }
+  >
+): Promise<void> {
+  if (!isPublicDeployment()) {
+    await saveCachedYouTubeBatch(items);
+    return;
+  }
+  const trusted = items.flatMap(({ track, match }) => {
+    const title = normalizeMatchText(track.title);
+    const videoText = normalizeMatchText(
+      `${match.title ?? ""} ${match.channelTitle ?? ""}`
+    );
+    if (title.length < 2 || !videoText.includes(title)) return [];
+    const artist = normalizeMatchText(track.artist);
+    const mentionsArtist = artist.length >= 2 && videoText.includes(artist);
+    if (!match.foundByName && !mentionsArtist) return [];
+    return [{ track: { title: track.title, artist: track.artist }, match }];
+  });
+  await saveCachedYouTubeBatch(trusted, { preserveExistingPrimary: true });
 }
 
 function findMatchingKnownVideoId(
@@ -715,7 +857,10 @@ function findMatchingKnownVideoId(
 export async function enrichTracksWithYouTube(
   tracks: PlaylistTrack[],
   auth: { accessToken?: string; apiKey?: string },
-  options?: { knownTracks?: KnownTrackItem[] }
+  options?: {
+    knownTracks?: KnownTrackItem[];
+    beforeSearch?: YouTubeSearchGuard;
+  }
 ): Promise<PlaylistTrack[]> {
   const knownTracks = options?.knownTracks ?? [];
   const hasAuth = Boolean(auth.accessToken || auth.apiKey);
@@ -740,6 +885,7 @@ export async function enrichTracksWithYouTube(
           ...track,
           youtubeVideoId: cached.videoId,
           youtubeCandidateIds: cached.candidateVideoIds,
+          needsCheck: isCachedMatchDoubtful(cached, track) || undefined,
           youtubeUrl: `https://www.youtube.com/watch?v=${cached.videoId}`,
           youtubeMusicUrl: `https://music.youtube.com/watch?v=${cached.videoId}`,
         };
@@ -772,7 +918,12 @@ export async function enrichTracksWithYouTube(
 
   const toSaveToCache: Array<{
     track: PlaylistTrack;
-    match: { videoId: string; candidateVideoIds?: string[]; title?: string };
+    match: {
+      videoId: string;
+      candidateVideoIds?: string[];
+      title?: string;
+      channelTitle?: string;
+    };
   }> = [];
 
   const afterKnown = afterCache.map((track, idx) => {
@@ -783,12 +934,17 @@ export async function enrichTracksWithYouTube(
       return track;
     }
 
-    const match = {
-      videoId: knownId,
-      candidateVideoIds: [knownId],
-      title: track.title,
-    };
-    toSaveToCache.push({ track, match });
+    // 보관함의 영상 ID는 방문자가 보낸 값이다. 공개 서버에서는 본인 셋리에만 쓴다.
+    if (!isPublicDeployment()) {
+      toSaveToCache.push({
+        track,
+        match: {
+          videoId: knownId,
+          candidateVideoIds: [knownId],
+          title: track.title,
+        },
+      });
+    }
     return {
       ...track,
       youtubeVideoId: knownId,
@@ -814,13 +970,22 @@ export async function enrichTracksWithYouTube(
         return track;
       }
 
-      const match = await searchYouTubeTrack(track, auth, {
-        embeddableOnly: true,
-        maxStepCount: 2,
-        stopAtGoodCount: 1,
-      });
+      let match: Awaited<ReturnType<typeof searchYouTubeTrack>>;
+      try {
+        match = await searchYouTubeTrack(track, auth, {
+          embeddableOnly: true,
+          maxStepCount: 2,
+          stopAtGoodCount: 1,
+          throwOnError: true,
+          beforeSearch: options?.beforeSearch,
+        });
+      } catch (err) {
+        // 장애나 할당량 초과는 곡명이 틀렸다는 뜻이 아니다. 재생할 때 다시 찾는다.
+        if (err instanceof YouTubeApiError) return track;
+        throw err;
+      }
       if (!match) {
-        return track;
+        return { ...track, needsCheck: true };
       }
 
       toSaveToCache.push({ track, match });
@@ -835,7 +1000,7 @@ export async function enrichTracksWithYouTube(
   );
 
   if (toSaveToCache.length > 0) {
-    await saveCachedYouTubeBatch(toSaveToCache).catch((err) => {
+    await saveSearchedMatches(toSaveToCache).catch((err) => {
       console.warn("[youtube-cache] Failed to save batch:", err);
     });
   }
@@ -849,7 +1014,8 @@ export async function createYouTubePlaylist(params: {
   description: string;
   privacyStatus: "private" | "unlisted" | "public";
   tracks: PlaylistTrack[];
-  accountKey?: string;
+  beforeSearch?: YouTubeSearchGuard;
+  beforeWrite?: YouTubeUnitGuard;
 }): Promise<{
   playlistId: string;
   youtubeUrl: string;
@@ -862,8 +1028,12 @@ export async function createYouTubePlaylist(params: {
     description,
     privacyStatus,
     tracks,
-    accountKey,
+    beforeSearch,
+    beforeWrite,
   } = params;
+
+  // 검색 한도에 걸려도 이미 영상을 아는 곡은 저장한다.
+  let searchLimitMessage: string | null = null;
 
   // Phase 1: Resolve all tracks (with bounded concurrency) before creating/populating playlist items
   const resolvedTracks = await mapWithConcurrency(
@@ -876,11 +1046,7 @@ export async function createYouTubePlaylist(params: {
           videoId: track.youtubeVideoId,
           matchedTitle: track.title,
           cacheHit: false,
-          freshMatch: null as {
-            videoId: string;
-            candidateVideoIds: string[];
-            title: string;
-          } | null,
+          freshMatch: null as Awaited<ReturnType<typeof searchYouTubeTrack>>,
         };
       }
 
@@ -895,7 +1061,15 @@ export async function createYouTubePlaylist(params: {
         };
       }
 
-      const match = await searchYouTubeTrack(track, { accessToken });
+      const match = await searchYouTubeTrack(
+        track,
+        { accessToken },
+        { beforeSearch }
+      ).catch((err: unknown) => {
+        if (!(err instanceof YouTubeApiError)) throw err;
+        searchLimitMessage = err.message;
+        return null;
+      });
       if (match) {
         return {
           track,
@@ -935,14 +1109,20 @@ export async function createYouTubePlaylist(params: {
     }));
 
   if (newlyMatched.length > 0) {
-    await saveCachedYouTubeBatch(newlyMatched, { accountKey }).catch((err) => {
+    await saveSearchedMatches(newlyMatched).catch((err) => {
       console.warn("[youtube-cache] Failed to save export matches:", err);
     });
   }
 
   // Phase 2: Create playlist and insert items sequentially to preserve setlist order
-  await recordYouTubeQuotaUsage({ units: 50, category: "write" });
-  const createRes = await fetch(
+  // 중간에 멈춘 재생목록이 남지 않도록 만들기 전에 전부 쓸 수 있는지 본다.
+  const writeCount = 1 + resolvedTracks.filter((item) => item.videoId).length;
+  await beforeWrite?.(writeCount * YOUTUBE_WRITE_UNITS);
+  await recordYouTubeQuotaUsage({
+    units: YOUTUBE_WRITE_UNITS,
+    category: "write",
+  });
+  const createRes = await fetchExternal(
     "https://www.googleapis.com/youtube/v3/playlists?part=snippet,status",
     {
       method: "POST",
@@ -962,14 +1142,20 @@ export async function createYouTubePlaylist(params: {
     }
   );
 
-  if (!createRes.ok) {
-    const errText = await createRes.text();
-    throw new Error(`YouTube 플레이리스트 생성 실패 (${createRes.status}): ${errText}`);
+  if (!createRes?.ok) {
+    const errText = (await createRes?.text().catch(() => "")) ?? "no response";
+    const problem = explainYouTubeWriteError(createRes?.status, errText);
+    if (problem.quota) await markYouTubeQuotaExhausted();
+    throw new PublicError(
+      `재생목록을 만들지 못했습니다. ${problem.message}`,
+      { status: 502, cause: errText.slice(0, 500) }
+    );
   }
 
   const created = (await createRes.json()) as { id: string };
   const playlistId = created.id;
   const results: ExportTrackResult[] = [];
+  let stoppedBy: string | null = null;
 
   for (const resolved of resolvedTracks) {
     const { track, videoId, matchedTitle } = resolved;
@@ -980,13 +1166,27 @@ export async function createYouTubePlaylist(params: {
         title: track.title,
         artist: track.artist,
         status: "not_found",
-        reason: "YouTube 검색 결과를 찾지 못했습니다.",
+        reason: searchLimitMessage ?? "YouTube 검색 결과를 찾지 못했습니다.",
       });
       continue;
     }
 
-    await recordYouTubeQuotaUsage({ units: 50, category: "write" });
-    const insertRes = await fetch(
+    if (stoppedBy) {
+      results.push({
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        status: "failed",
+        reason: stoppedBy,
+      });
+      continue;
+    }
+
+    await recordYouTubeQuotaUsage({
+      units: YOUTUBE_WRITE_UNITS,
+      category: "write",
+    });
+    const insertRes = await fetchExternal(
       "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet",
       {
         method: "POST",
@@ -1006,14 +1206,22 @@ export async function createYouTubePlaylist(params: {
       }
     );
 
-    if (!insertRes.ok) {
-      const errText = await insertRes.text();
+    // 한 곡이 실패해도 멈추지 않는다. 이미 만든 재생목록의 링크를 잃으면 안 된다.
+    if (!insertRes?.ok) {
+      const errText = (await insertRes?.text().catch(() => "")) ?? "";
+      const problem = explainYouTubeWriteError(insertRes?.status, errText);
+      console.warn(
+        `[YouTube playlistItems.insert] HTTP ${insertRes?.status ?? "응답 없음"} ${problem.reason} (${videoId}):`,
+        errText.slice(0, 200)
+      );
+      if (problem.quota) await markYouTubeQuotaExhausted();
+      if (problem.fatal) stoppedBy = problem.message;
       results.push({
         trackId: track.id,
         title: track.title,
         artist: track.artist,
         status: "failed",
-        reason: `추가 실패 (${insertRes.status}): ${errText.slice(0, 120)}`,
+        reason: problem.message,
       });
       continue;
     }
@@ -1044,14 +1252,14 @@ export async function listUserYouTubePlaylists(
   // 1. Fetch "Likes" special playlist ID from user's channel
   try {
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const chRes = await fetch(
+    const chRes = await fetchExternal(
       "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
       {
         headers: { Authorization: `Bearer ${accessToken}` },
         cache: "no-store",
       }
     );
-    if (chRes.ok) {
+    if (chRes?.ok) {
       const chData = (await chRes.json()) as {
         items?: Array<{
           contentDetails?: { relatedPlaylists?: { likes?: string } };
@@ -1084,16 +1292,17 @@ export async function listUserYouTubePlaylists(
     }
 
     await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-    const plRes = await fetch(url.toString(), {
+    const plRes = await fetchExternal(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
 
-    if (!plRes.ok) {
+    if (!plRes?.ok) {
       if (page === 0) {
-        const errText = await plRes.text();
-        throw new Error(
-          `YouTube 플레이리스트 목록 조회 실패 (${plRes.status}): ${errText}`
+        const errText = (await plRes?.text()) ?? "no response";
+        throw new PublicError(
+          `YouTube 재생목록을 불러오지 못했습니다 (${plRes?.status ?? "응답 없음"}). 계정을 다시 연결해 보세요.`,
+          { status: 502, cause: errText.slice(0, 500) }
         );
       }
       break;
@@ -1131,12 +1340,19 @@ export async function listUserYouTubePlaylists(
   return summaries;
 }
 
+/** 500곡이면 10쪽이다. 비공개나 중복 영상으로 비는 쪽까지 여유를 둔다. */
+export const MAX_LIBRARY_PAGES = 20;
+
 export async function fetchYouTubePlaylistTracks(params: {
   accessToken: string;
   sources: Array<{ id: string; title: string }>;
   maxTotalTracks?: number;
 }): Promise<{ tracks: KnownTrackItem[]; sourceSignature: string }> {
-  const { accessToken, sources, maxTotalTracks = 500 } = params;
+  const { accessToken, maxTotalTracks = 500 } = params;
+  const sources = Array.from(
+    new Map(params.sources.map((source) => [source.id, source])).values()
+  );
+  let pagesLeft = MAX_LIBRARY_PAGES;
   const seenVideoIds = new Set<string>();
   const tracks: KnownTrackItem[] = [];
 
@@ -1144,8 +1360,9 @@ export async function fetchYouTubePlaylistTracks(params: {
     if (tracks.length >= maxTotalTracks) break;
 
     let pageToken: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
+    while (pagesLeft > 0) {
       if (tracks.length >= maxTotalTracks) break;
+      pagesLeft -= 1;
 
       const url = new URL(
         "https://www.googleapis.com/youtube/v3/playlistItems"
@@ -1158,12 +1375,12 @@ export async function fetchYouTubePlaylistTracks(params: {
       }
 
       await recordYouTubeQuotaUsage({ units: 1, category: "read" });
-      const res = await fetch(url.toString(), {
+      const res = await fetchExternal(url.toString(), {
         headers: { Authorization: `Bearer ${accessToken}` },
         cache: "no-store",
       });
 
-      if (!res.ok) break;
+      if (!res?.ok) break;
 
       const data = (await res.json()) as {
         nextPageToken?: string;
