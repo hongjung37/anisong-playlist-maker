@@ -215,6 +215,8 @@ npm run dev
 Windows PowerShell에서는 `Copy-Item .env.example .env.local`을 사용할 수 있습니다.  
 실행 후 브라우저에서 `http://localhost:3000`으로 접속하세요.
 
+> **같은 네트워크의 다른 기기**: 앱을 켜 두면 같은 공유기에 연결된 휴대폰이나 다른 PC에서도 `http://<이 PC의 IP>:3000`으로 열 수 있습니다(방화벽이 허용할 때). 로컬 모드는 로그인 없이 만든 보관함을 함께 쓰고 요청 제한도 없으니, 남과 함께 쓰는 네트워크에서는 `npm run dev -- -H localhost`나 `npm start -- -H localhost`로 실행해 이 PC에서만 열리게 하세요.
+
 ### 2. 스크립트
 
 - `npm run dev`: 개발 서버 실행
